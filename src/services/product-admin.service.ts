@@ -1,4 +1,5 @@
 import { Prisma, type CustomerGroup, type MediaRole, type ProductExportSpecType, type ProductStatus, type ProductType } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as brandRepository from "@/repositories/brand.repository";
 import * as categoryRepository from "@/repositories/category.repository";
 import * as collectionRepository from "@/repositories/collection.repository";
@@ -149,36 +150,6 @@ export interface ProductAdminInput {
   showStorySectionsOnStandardPdp?: boolean;
   allergenIds?: string[];
   certificationIds?: string[];
-}
-
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
-/**
- * The `@prisma/adapter-pg` driver reports a P2002's violated column(s) under
- * `meta.driverAdapterError.cause.constraint.fields` (verified against this
- * project's actual adapter — NOT the classic `meta.target` shape Prisma's
- * own docs describe for the built-in query engine), so both are checked.
- *
- * The adapter's `fields[0]` is the raw Postgres constraint-detail text,
- * which keeps the column name double-quoted whenever Postgres itself
- * needed to quote it (any column with an uppercase letter, e.g.
- * `"productId"` — confirmed while building the Bundles story; every field
- * checked here today, slug/sku/barcode, happens to be all-lowercase and
- * was never affected) — strip surrounding quotes so both cases compare
- * equal to a plain field name.
- */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0].replace(/^"|"$/g, "");
-
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
 }
 
 function mapWriteError(error: unknown, input: Pick<ProductAdminInput, "slug" | "sku" | "barcode">): never {

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
-import { Prisma } from "@/generated/prisma/client";
 import type { CouponDiscountType } from "@/generated/prisma/client";
+import { isUniqueConstraintViolation, uniqueConstraintFields } from "@/lib/prisma-conflict";
 import * as cartRepository from "@/repositories/cart.repository";
 import * as couponRepository from "@/repositories/coupon.repository";
 import type { CouponWithScope } from "@/repositories/coupon.repository";
@@ -122,23 +122,9 @@ const ISSUED_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const ISSUED_CODE_LENGTH = 8;
 const ISSUED_CODE_MAX_ATTEMPTS = 5;
 
-/**
- * With the @prisma/adapter-pg driver adapter (Prisma 7), a P2002's
- * `meta.target` is NOT populated the classic way — the violated
- * column list instead lives at
- * `meta.driverAdapterError.cause.constraint.fields` (confirmed by
- * triggering a real duplicate-key insert and inspecting the thrown
- * error). Both shapes are checked so this keeps working if Prisma
- * ever reverts/standardizes the shape.
- */
 export function isUniqueCodeViolation(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
-  const target = error.meta?.target;
-  if (Array.isArray(target) && target.includes("code")) return true;
-  if (typeof target === "string" && target.includes("code")) return true;
-  const driverAdapterError = error.meta?.driverAdapterError as { cause?: { constraint?: { fields?: string[] } } } | undefined;
-  const fields = driverAdapterError?.cause?.constraint?.fields;
-  return Array.isArray(fields) && fields.includes("code");
+  if (!isUniqueConstraintViolation(error)) return false;
+  return uniqueConstraintFields(error)?.includes("code") ?? false;
 }
 
 function generateIssuedCode(): string {

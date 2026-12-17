@@ -1,4 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as giftOfferRepository from "@/repositories/gift-offer.repository";
 import { writeAuditLog } from "@/services/audit-log.service";
 import { GiftOfferAdminNotFoundError, GiftOfferProductAlreadyHasOfferError } from "@/services/gift-offer-admin.errors";
@@ -13,31 +14,8 @@ import type { CreateGiftOfferFormInput, UpdateGiftOfferFormInput } from "@/valid
  * "Marketing", matching Coupon/Promotion admin, not "Products".
  */
 
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
 function isRelationViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2014";
-}
-
-/**
- * Same adapter-shape gotcha bundle-admin.service.ts's own copy documents
- * — @prisma/adapter-pg reports the violated field under a different path
- * than Prisma's docs describe, and the 1:1 `product.connect` relation
- * (GiftOffer.productId @unique, mirroring ProductBundle.productId) fails
- * with P2014 (a relation-cardinality violation), not P2002 — Prisma's
- * query engine checks this before the DB-level unique constraint ever
- * gets a chance to fire.
- */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0].replace(/^"|"$/g, "");
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
 }
 
 export async function listGiftOffersForAdmin(adminUserId: string) {

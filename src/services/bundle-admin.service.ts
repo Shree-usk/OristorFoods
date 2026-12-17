@@ -1,4 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as bundleRepository from "@/repositories/bundle.repository";
 import { writeAuditLog } from "@/services/audit-log.service";
 import { computeBundleDiscountedTotal } from "@/services/bundle-pricing.service";
@@ -21,33 +22,8 @@ import type { BundleAdminFormInput, BundleItemFormInput } from "@/validation/pro
  * variant functions' own CRUD shape one-for-one.
  */
 
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
 function isRelationViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2014";
-}
-
-/**
- * Same adapter-shape gotcha product-admin.service.ts's own copy
- * documents — @prisma/adapter-pg reports the violated field under a
- * different path than Prisma's docs describe. ADDITIONALLY (found while
- * building this story, against `productId`): the adapter echoes the raw
- * Postgres constraint-detail text, which keeps the column name
- * double-quoted whenever Postgres itself needed to quote it in that text
- * — i.e. any column with an uppercase letter (`productId`), never an
- * all-lowercase one (`slug`/`sku`). Strip surrounding quotes so both
- * cases compare equal to a plain field name.
- */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0].replace(/^"|"$/g, "");
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
 }
 
 function toBundleData(input: BundleAdminFormInput) {

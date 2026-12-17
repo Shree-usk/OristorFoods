@@ -1,4 +1,4 @@
-import { Prisma } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as foodAcademyRepository from "@/repositories/food-academy.repository";
 import type {
   FoodAcademyCategoryAdminRow,
@@ -19,20 +19,6 @@ import {
   FoodAcademyEntrySlugConflictError,
 } from "@/services/food-academy-admin.errors";
 
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
-/** Mirrors recipe-admin.service.ts's conflictField — the @prisma/adapter-pg driver reports a P2002's violated column(s) under meta.driverAdapterError.cause.constraint.fields, not the classic meta.target shape. */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0];
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
-}
 
 async function requireCategory(id: string): Promise<FoodAcademyCategoryAdminRow> {
   const category = await foodAcademyRepository.findFoodAcademyCategoryByIdForAdmin(id);
