@@ -1,4 +1,5 @@
-import { Prisma, type BlogCommentStatus } from "@/generated/prisma/client";
+import type { BlogCommentStatus } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as blogRepository from "@/repositories/blog.repository";
 import type { BlogPostAdminDetail, BlogPostAdminListFilters, BlogPostAdminWriteInput } from "@/repositories/blog.repository";
 import { canTransitionComment, changeCommentStatus } from "@/services/blog.service";
@@ -24,21 +25,6 @@ import * as versioningService from "@/services/versioning.service";
 
 function toWriteInput(input: BlogPostAdminValidatedInput): BlogPostAdminWriteInput {
   return { ...input, readingTimeMinutes: computeReadingTimeMinutes(input.bodyContent) };
-}
-
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
-/** Mirrors recipe-admin.service.ts's conflictField — the @prisma/adapter-pg driver reports a P2002's violated column(s) under meta.driverAdapterError.cause.constraint.fields, not the classic meta.target shape. */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0];
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
 }
 
 function mapWriteError(error: unknown, slug: string): never {

@@ -1,5 +1,5 @@
 import type { LandingPageStatus } from "@/generated/prisma/client";
-import { Prisma } from "@/generated/prisma/client";
+import { conflictField, isUniqueConstraintViolation } from "@/lib/prisma-conflict";
 import * as landingPageRepository from "@/repositories/landing-page.repository";
 import type { LandingPageBlockInput, LandingPageContentInput } from "@/repositories/landing-page.repository";
 import { writeAuditLog } from "@/services/audit-log.service";
@@ -12,21 +12,6 @@ import { requirePermission } from "@/services/permission.service";
  * low-risk status direction (taking a page down), Approve specifically
  * for whatever makes a page publicly reachable (Published).
  */
-
-function isUniqueConstraintViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
-/** Mirrors product-admin.service.ts::conflictField — the @prisma/adapter-pg driver reports a P2002's violated column(s) under meta.driverAdapterError.cause.constraint.fields, not the classic meta.target shape. */
-function conflictField(error: Prisma.PrismaClientKnownRequestError): string | undefined {
-  const meta = error.meta as { target?: unknown; driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined;
-  const adapterFields = meta?.driverAdapterError?.cause?.constraint?.fields;
-  if (Array.isArray(adapterFields) && typeof adapterFields[0] === "string") return adapterFields[0];
-  const target = meta?.target;
-  if (Array.isArray(target)) return target[0] as string;
-  if (typeof target === "string") return target;
-  return undefined;
-}
 
 // --- Admin CRUD ---
 

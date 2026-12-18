@@ -1,5 +1,5 @@
-import { Prisma } from "@/generated/prisma/client";
 import { parseSimpleCsv } from "@/lib/csv";
+import { isUniqueConstraintViolation, uniqueConstraintFields } from "@/lib/prisma-conflict";
 import { invalidateRedirectCache } from "@/lib/redirect-cache";
 import * as redirectRepository from "@/repositories/redirect.repository";
 import type { RedirectInput } from "@/repositories/redirect.repository";
@@ -14,16 +14,8 @@ import { RedirectConflictError, RedirectNotFoundError, RedirectSourcePathTakenEr
  */
 
 function isUniqueSourcePathViolation(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
-  const target = error.meta?.target;
-  if (Array.isArray(target) && target.includes("sourcePath")) return true;
-  if (typeof target === "string" && target.includes("sourcePath")) return true;
-  const driverAdapterError = error.meta?.driverAdapterError as { cause?: { constraint?: { fields?: string[] } } } | undefined;
-  const fields = driverAdapterError?.cause?.constraint?.fields;
-  // The @prisma/adapter-pg driver echoes quoted-identifier column names
-  // verbatim (e.g. `"sourcePath"`, quotes included) for any camelCase
-  // column, which needs quoting in Postgres — strip them before comparing.
-  return Array.isArray(fields) && fields.some((field) => field.replaceAll('"', "") === "sourcePath");
+  if (!isUniqueConstraintViolation(error)) return false;
+  return uniqueConstraintFields(error)?.includes("sourcePath") ?? false;
 }
 
 export interface RedirectCandidate {
