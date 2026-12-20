@@ -59,7 +59,8 @@ test.describe("Admin Delivery Zone Management (STORY-055)", () => {
     // --- Zone 1: flat rate ---
     await page.getByRole("button", { name: "New Zone" }).click();
     await page.getByLabel("Zone name").fill(`${ZONE_NAME_PREFIX}Alpha`);
-    await page.getByLabel("Cities (comma-separated)").fill("E2E DZ City Alpha");
+    await page.getByLabel("Cities").fill("E2E DZ City Alpha");
+    await page.getByLabel("Cities").press("Enter");
     await page.getByRole("button", { name: "Create zone" }).click();
     await expect(page).toHaveURL(/\/admin\/delivery-zones\/[a-z0-9]+$/);
 
@@ -70,7 +71,8 @@ test.describe("Admin Delivery Zone Management (STORY-055)", () => {
     // --- Zone 2: weight-based rate + an override ---
     await page.goto("/admin/delivery-zones/new");
     await page.getByLabel("Zone name").fill(`${ZONE_NAME_PREFIX}Beta`);
-    await page.getByLabel("Cities (comma-separated)").fill("E2E DZ City Beta");
+    await page.getByLabel("Cities").fill("E2E DZ City Beta");
+    await page.getByLabel("Cities").press("Enter");
     await page.getByRole("button", { name: "Create zone" }).click();
     await expect(page).toHaveURL(/\/admin\/delivery-zones\/[a-z0-9]+$/);
 
@@ -106,7 +108,8 @@ test.describe("Admin Delivery Zone Management (STORY-055)", () => {
     await signIn(page, admin.email);
     await page.goto("/admin/delivery-zones/new");
     await page.getByLabel("Zone name").fill(`${ZONE_NAME_PREFIX}Conflicting`);
-    await page.getByLabel("Cities (comma-separated)").fill("E2E DZ City Shared");
+    await page.getByLabel("Cities").fill("E2E DZ City Shared");
+    await page.getByLabel("Cities").press("Enter");
     // Uncheck Active so creation itself doesn't immediately conflict-check against activation...
     await page.getByRole("checkbox", { name: "Active" }).click();
     await page.getByRole("button", { name: "Create zone" }).click();
@@ -118,5 +121,50 @@ test.describe("Admin Delivery Zone Management (STORY-055)", () => {
 
     const response = await page.waitForResponse((res) => res.url().includes("/activate") && res.request().method() === "POST");
     expect(response.status()).toBe(409);
+  });
+
+  test("the cities chip input adds a comma-separated paste at once, filters by typing, removes a chip, and warns on a cross-zone duplicate", async ({ page }) => {
+    const admin = await makeAdminUser([
+      { module: "DeliveryZones", action: "View" },
+      { module: "DeliveryZones", action: "Edit" },
+    ]);
+    await prisma.deliveryZone.create({ data: { name: `${ZONE_NAME_PREFIX}Other`, cities: ["E2E DZ City Other"], isActive: true } });
+
+    await signIn(page, admin.email);
+    await page.goto("/admin/delivery-zones/new");
+    await page.getByLabel("Zone name").fill(`${ZONE_NAME_PREFIX}Bulk`);
+
+    // A comma-separated paste adds every city at once, not just the first.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const citiesInput = page.getByLabel("Cities");
+    await citiesInput.click();
+    await page.evaluate(() => navigator.clipboard.writeText("E2E DZ City One, E2E DZ City Two, E2E DZ City Three"));
+    await citiesInput.press("ControlOrMeta+V");
+    await expect(page.getByText("3 cities", { exact: false })).toBeVisible();
+    // Each chip's text sits alongside its own Remove button inside the same
+    // element, so an exact match against the city name alone never hits —
+    // match on the chip's accessible structure instead.
+    for (const city of ["E2E DZ City One", "E2E DZ City Two", "E2E DZ City Three"]) {
+      await expect(page.getByRole("button", { name: `Remove ${city}` })).toBeVisible();
+    }
+
+    // Typing filters the visible chips rather than adding a new one.
+    await citiesInput.fill("Two");
+    await expect(page.getByRole("button", { name: "Remove E2E DZ City Two" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove E2E DZ City One" })).not.toBeVisible();
+    await citiesInput.fill("");
+
+    // Removing a chip.
+    await page.getByRole("button", { name: "Remove E2E DZ City Three" }).click();
+    await expect(page.getByRole("button", { name: "Remove E2E DZ City Three" })).not.toBeVisible();
+    await expect(page.getByText("2 cities", { exact: false })).toBeVisible();
+
+    // A city already claimed by another zone shows a non-blocking warning while typing it.
+    await citiesInput.fill("E2E DZ City Other");
+    await expect(page.getByText(`is already in: ${ZONE_NAME_PREFIX}Other`, { exact: false })).toBeVisible();
+    await citiesInput.press("Enter");
+
+    await page.getByRole("button", { name: "Create zone" }).click();
+    await expect(page).toHaveURL(/\/admin\/delivery-zones\/[a-z0-9]+$/);
   });
 });

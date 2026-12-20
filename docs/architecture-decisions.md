@@ -10842,3 +10842,45 @@ suite's a11y test finally reach the confirmation page for the first time,
 exposing a real pre-existing contrast failure in
 `order-status-timeline.tsx` ("not yet reached" pipeline steps at
 `text-charcoal/50` over `bg-muted`, 2.86:1) — bumped to `/70` (4.90:1).
+
+## 2026-12-20 — Admin delivery zone "Cities" field: chip input, not a comma string
+
+Prompted by the user asking how practical the admin console's cities entry
+is at real scale: 4 zones, ~2700 cities between them. The checkout
+autocomplete added earlier the same day is unaffected — `findSuggestedCities`
+unnests at most ~2700 rows into a CTE and runs `pg_trgm` similarity over
+it, which is trivial for Postgres regardless of index. The real problem
+was on the admin side: `admin-delivery-zone-form.tsx` held a whole zone's
+cities as one comma-joined string in a single-line `Input`
+(`placeholder="Colombo, Dehiwala, Mount Lavinia"`) — unusable once a zone
+holds hundreds of cities (no wrapping, no way to find or remove one city
+among many, no warning when the same city ends up in two zones).
+
+Replaced with `ZoneCitiesInput` (new,
+`components/admin/delivery-zones/zone-cities-input.tsx`): removable chips
+that wrap and scroll (`max-h-64 overflow-y-auto`) instead of growing one
+unbroken line, backed by `cities: string[]` state directly (the form no
+longer keeps a `citiesText` string and splits it on save). The same text
+box both filters the visible chips (type to find one among hundreds) and
+adds new ones — Enter, a comma, or a comma-separated paste (so a bulk list
+copied from a spreadsheet lands in one action, not one-by-one). This is a
+deliberately small, self-contained component, not a generic
+`components/ui` primitive — the one other removable-chip picker in the
+codebase (`coupon-scope-product-picker.tsx`) is ID-based against a server
+search, a different enough shape that a shared abstraction over both
+would be premature with only two call sites.
+
+Cross-zone duplicates are a soft, non-blocking warning, not a save-time
+rejection — a city can legitimately move from one zone to another, and
+the server already has real enforcement for the one case that must be
+blocked: `deactivateZone`'s own conflict check (409) stops *activating* a
+zone whose city another *active* zone already claims (STORY-055,
+confirmed still passing in `admin-delivery-zones.spec.ts`). The new
+`duplicateZonesByCity` map (built in the form from a `fetchZones()` call
+that already existed for the list view) is purely an early heads-up while
+typing, built once per render from all *other* zones' cities.
+
+Bulk initial loading of a large city list was already solved by the
+existing CSV import (`bulkImportDeliveryZonesAdmin`, cities separated by
+`;` not `,` there) — this chip input is for the everyday edit experience
+on an already-populated zone, not a replacement for that import path.
