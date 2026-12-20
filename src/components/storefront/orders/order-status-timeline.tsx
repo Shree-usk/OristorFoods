@@ -61,7 +61,7 @@ export function OrderStatusTimeline({ status, statusHistory }: OrderStatusTimeli
                       ? "bg-chilli text-cream"
                       : isDone
                         ? "bg-leaf-dark/10 text-leaf-dark"
-                        : "bg-muted text-charcoal/50"
+                        : "bg-muted text-charcoal/70"
                   }`}
                 >
                   {isDone && <Check className="size-3.5" aria-hidden="true" />}
