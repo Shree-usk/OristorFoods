@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/api-error";
-import { fetchPaymentStatus } from "@/lib/api/checkout-client";
+import { fetchPaymentStatus, reportPayHereClientError } from "@/lib/api/checkout-client";
 import { useCheckoutStore } from "@/lib/stores/checkout-store";
 
 /**
@@ -120,6 +120,10 @@ export function PayHereCheckoutButton({ disabled, onSucceeded, onFailed }: PayHe
       };
       window.payhere.onError = (error) => {
         if (cancelledRef.current) return;
+        // PayHere's SDK runs entirely in the browser — this is the ONLY
+        // place this failure ever surfaces. Forward it so it's visible in
+        // application logs instead of only this one customer's screen.
+        reportPayHereClientError(intent.providerReference, error || "(no error text provided)");
         setPhase("idle");
         onFailed(error || "The payment could not be processed. Please try again.");
       };

@@ -6,7 +6,11 @@ const mockUseSession = vi.fn();
 vi.mock("next-auth/react", () => ({ useSession: () => mockUseSession() }));
 
 const fetchPaymentStatus = vi.fn();
-vi.mock("@/lib/api/checkout-client", () => ({ fetchPaymentStatus: (...args: unknown[]) => fetchPaymentStatus(...args) }));
+const reportPayHereClientError = vi.fn();
+vi.mock("@/lib/api/checkout-client", () => ({
+  fetchPaymentStatus: (...args: unknown[]) => fetchPaymentStatus(...args),
+  reportPayHereClientError: (...args: unknown[]) => reportPayHereClientError(...args),
+}));
 
 const { PayHereCheckoutButton } = await import("@/components/storefront/checkout/payhere-checkout-button");
 const { useCheckoutStore } = await import("@/lib/stores/checkout-store");
@@ -22,6 +26,7 @@ function setIntent(provider: string) {
 beforeEach(() => {
   mockUseSession.mockReturnValue({ status: "unauthenticated", data: null });
   fetchPaymentStatus.mockReset();
+  reportPayHereClientError.mockReset();
   setIntent("payhere");
   window.payhere = undefined;
 });
@@ -103,6 +108,7 @@ describe("PayHereCheckoutButton", () => {
 
     await waitFor(() => expect(onFailed).toHaveBeenCalledWith("Card not supported"));
     expect(onSucceeded).not.toHaveBeenCalled();
+    expect(reportPayHereClientError).toHaveBeenCalledWith("payhere_abc123", "Card not supported");
   });
 
   it("never calls onSucceeded just because onCompleted fired — only a Succeeded poll result proves it", async () => {

@@ -103,6 +103,24 @@ export async function fetchPaymentStatus(providerReference: string): Promise<{ s
   return (await response.json()) as { status: "Pending" | "Succeeded" | "Failed" | "Refunded"; failureReason: string | null };
 }
 
+/**
+ * Diagnostic-only, fire-and-forget: forwards PayHere's onsite SDK's own
+ * `onError` text so it shows up in application logs (it otherwise never
+ * reaches our backend at all — see payment.schema.ts's
+ * `payhereClientErrorSchema`). Never awaited by the caller and never
+ * throws — a failure to report a failure must not itself surface as an
+ * error to the customer.
+ */
+export function reportPayHereClientError(providerReference: string, message: string): void {
+  const body = JSON.stringify({ providerReference, message });
+  try {
+    if (navigator.sendBeacon?.("/api/payments/payhere/client-error", new Blob([body], { type: "application/json" }))) return;
+  } catch {
+    // fall through to fetch
+  }
+  void fetch("/api/payments/payhere/client-error", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+}
+
 export async function placeOrder(input: PlaceOrderInput): Promise<{ orderNumber: string; replayed: boolean }> {
   const response = await fetch("/api/checkout/place-order", {
     method: "POST",

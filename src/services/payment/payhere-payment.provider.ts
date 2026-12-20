@@ -59,6 +59,26 @@ export class PayHereProvider implements PaymentProvider {
       merchantSecret,
     });
 
+    // Diagnostic only (never the secret, never the full hash): PayHere's
+    // onsite SDK then takes over entirely client-side, so this is the last
+    // point a failed live transaction is ever visible server-side at all —
+    // correlate against a reported client error (see
+    // /api/payments/payhere/client-error) by providerReference. Also
+    // surfaces a real, easy-to-miss misconfiguration: PayHere's own JS SDK
+    // silently routes to its sandbox endpoint whenever merchant_id starts
+    // with "1" (its documented sandbox demo id, "1211149", does), REGARDLESS
+    // of the `sandbox: false` flag below — a live merchant_id starting with
+    // "1" would explain an "Unauthorized Payment Request"-style init failure
+    // with zero trace in these logs otherwise.
+    console.info("[payhere.createIntent]", {
+      providerReference,
+      amount: formatPayHereAmount(request.amount),
+      currency: request.currency,
+      merchantIdLast4: merchantId.slice(-4),
+      merchantIdStartsWithSandboxDigit: merchantId.startsWith("1"),
+      sandbox: process.env.PAYHERE_ENV !== "live",
+    });
+
     return {
       providerReference,
       clientPayload: {
