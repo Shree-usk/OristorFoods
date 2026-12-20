@@ -179,3 +179,9 @@ export async function resolveDelivery(
     freeShippingThreshold,
   });
 }
+
+/** Checkout's city-field autocomplete (typo-tolerant, deliverable cities only — see shipping.repository.ts::findSuggestedCities). */
+export async function suggestCities(query: string): Promise<string[]> {
+  const matches = await shippingRepository.findSuggestedCities(query);
+  return matches.map((m) => m.city);
+}

@@ -10780,3 +10780,65 @@ asked for. Second migration
 of the first — nothing had been pushed or deployed yet, but migrations
 already applied locally (even to a throwaway dev DB) are treated as
 immutable, same as the git-commit convention of never amending.
+
+## 2026-12-20 — Checkout City field: typo-tolerant autocomplete
+
+The checkout Address step's City field now suggests deliverable cities as
+the guest types, so a misspelling doesn't lead them into the "we don't
+deliver here" dead end. User-confirmed scope: suggestions are limited to
+cities already covered by an active `DeliveryZone` (not every Sri Lankan
+town), and the feature ships checkout-only for now, not the admin
+console's own address forms.
+
+No new data source: `DeliveryZone.cities` (already admin-managed) is the
+only input, reused via a new `findSuggestedCities()` in
+`shipping.repository.ts` that mirrors `search.repository.ts`'s existing
+tiered `pg_trgm` pattern (exact → prefix → trigram-similarity fuzzy match,
+threshold 0.3, capped at 8), deduplicated across zones and scoped to
+`isActive: true` zones only. `GET /api/checkout/cities?q=` (min 2 chars)
+exposes it; `useCitySuggestions` debounces (250ms) and fetches through
+TanStack Query.
+
+The field deliberately stays free text — not a locked dropdown. Admin's
+existing "Delivery Zone coverage gap" report mines exactly this free-text
+`Address.city`/`Order.shipCity` data to find real demand outside current
+zones; forcing selection from the suggestion list would silently break
+that signal. A typed value that matches no suggestion is simply typed —
+unchanged downstream behavior.
+
+UI: a new `src/components/ui/autocomplete.tsx` wraps Base UI's
+`@base-ui/react/autocomplete` (confirmed from `node_modules`, not stale
+docs — it's a thin layer over the same Combobox primitives `select.tsx`
+already wraps). Two things aren't obvious from Base UI's public docs: its
+prop types (`AutocompleteInputProps`, `AutocompletePopupProps`, etc.) are
+separate top-level named exports from `"@base-ui/react/autocomplete"`,
+not members nested under the `Autocomplete` namespace object; and
+`mode="none"` is required here since filtering/ranking is done
+server-side — the default `mode="list"` would additionally filter
+client-side against the already-filtered results. Item rendering confirmed
+`role="option"` (from `ComboboxItem.js`), which is what the new e2e
+assertion keys off.
+
+Test coverage: a repository test proving tier ordering via guaranteed
+string containment rather than a hand-picked similarity score (same
+caution `search-ranking-repository.test.ts` already notes — trigram
+thresholds are easy to misjudge by hand), plus one typo-tolerance case
+("Nuwera Eliya" → "Nuwara Eliya") confirmed against the real pg_trgm
+engine; a route test for the query-length floor and the empty-result
+case; and a `checkout.spec.ts` e2e test selecting a suggestion and
+confirming the field still accepts free text afterward.
+
+**Found and fixed while adding e2e coverage, unrelated to this feature:**
+`checkout.spec.ts` predates the PayHere integration's "Choose a payment
+method" step (commit `d37d773`) and never clicked a method radio before
+expecting the mock success/decline outcomes — it had been silently
+passing against a local dev DB that (by accident of history) only ever
+had one enabled payment method. Fixed the 3 affected tests to explicitly
+select "Credit / Debit Card" first; the decline-then-retry test also
+needed to re-select it (switching to Bank Transfer and back) since a
+declined Card intent can't be resurrected and re-checking an
+already-checked radio doesn't fire `onChange`. That, in turn, let the
+suite's a11y test finally reach the confirmation page for the first time,
+exposing a real pre-existing contrast failure in
+`order-status-timeline.tsx` ("not yet reached" pipeline steps at
+`text-charcoal/50` over `bg-muted`, 2.86:1) — bumped to `/70` (4.90:1).

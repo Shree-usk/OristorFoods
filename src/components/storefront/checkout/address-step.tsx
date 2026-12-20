@@ -3,9 +3,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 
+import { CityAutocomplete } from "@/components/storefront/checkout/city-autocomplete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,6 +62,7 @@ export function AddressStep({ isAuthenticated }: { isAuthenticated: boolean }) {
 
   const {
     register,
+    control,
     handleSubmit,
     reset,
     setError,
@@ -167,13 +169,30 @@ export function AddressStep({ isAuthenticated }: { isAuthenticated: boolean }) {
           return (
             <div key={field.name}>
               <Label htmlFor={id}>{field.label}</Label>
-              <Input
-                id={id}
-                autoComplete={field.autoComplete}
-                aria-invalid={fieldError ? true : undefined}
-                aria-describedby={fieldError ? `${id}-error` : undefined}
-                {...register(`address.${field.name}`)}
-              />
+              {field.name === "city" ? (
+                <Controller
+                  control={control}
+                  name="address.city"
+                  render={({ field: { value, onChange, onBlur } }) => (
+                    <CityAutocomplete
+                      id={id}
+                      value={value}
+                      onChange={onChange}
+                      onBlur={onBlur}
+                      aria-invalid={fieldError ? true : undefined}
+                      aria-describedby={fieldError ? `${id}-error` : undefined}
+                    />
+                  )}
+                />
+              ) : (
+                <Input
+                  id={id}
+                  autoComplete={field.autoComplete}
+                  aria-invalid={fieldError ? true : undefined}
+                  aria-describedby={fieldError ? `${id}-error` : undefined}
+                  {...register(`address.${field.name}`)}
+                />
+              )}
               {fieldError && (
                 <p id={`${id}-error`} className="mt-1 text-small text-destructive">
                   {fieldError.message}

@@ -30,6 +30,14 @@ export async function validateAddress(input: {
   return (await response.json()) as { savedAddressId?: string };
 }
 
+/** Address step's city autocomplete — typo-tolerant, deliverable cities only. Returns [] rather than throwing on a network hiccup; suggestions are a soft assist, never required to proceed. */
+export async function fetchCitySuggestions(query: string): Promise<string[]> {
+  const response = await fetch(`/api/checkout/cities?q=${encodeURIComponent(query)}`, { credentials: "include" });
+  if (!response.ok) return [];
+  const body = (await response.json()) as { cities: string[] };
+  return body.cities;
+}
+
 export async function resolveDelivery(city: string): Promise<DeliveryResolution> {
   const response = await fetch("/api/checkout/delivery", {
     method: "POST",
