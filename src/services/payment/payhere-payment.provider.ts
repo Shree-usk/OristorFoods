@@ -84,6 +84,13 @@ export class PayHereProvider implements PaymentProvider {
       clientPayload: {
         merchant_id: merchantId,
         order_id: providerReference,
+        // PayHere's onsite SDK documents `items` as mandatory (confirmed
+        // directly with PayHere support — our payload omitted it
+        // entirely). Not part of the signed hash (PayHere's formula below
+        // covers only merchant_id/order_id/amount/currency/secret), so it's
+        // safe to build from the same provisional reference as order_id —
+        // no real Order/order number exists yet at this point either.
+        items: `ORISTOR Foods - Order ${providerReference}`,
         amount: formatPayHereAmount(request.amount),
         currency: request.currency,
         hash,
