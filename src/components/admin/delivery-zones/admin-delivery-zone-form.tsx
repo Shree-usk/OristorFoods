@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,18 @@ import { CheckboxOption } from "@/components/storefront/listing/checkbox-option"
 import {
   createZone,
   fetchZone,
+  fetchZones,
   updateZone,
   upsertZoneRate,
   type DeliveryRateTier,
   type DeliveryRateTypeValue,
 } from "@/lib/api/admin-delivery-zones-client";
 import { DeliveryZoneOverridesPanel } from "./delivery-zone-overrides-panel";
+import { ZoneCitiesInput } from "./zone-cities-input";
+
+function normalizeCity(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
 
 interface AdminDeliveryZoneFormProps {
   zoneId: string | null;
@@ -41,7 +47,7 @@ export function AdminDeliveryZoneForm({ zoneId }: AdminDeliveryZoneFormProps) {
   const isNew = zoneId === null;
 
   const [name, setName] = useState("");
-  const [citiesText, setCitiesText] = useState("");
+  const [cities, setCities] = useState<string[]>([]);
   const [isActive, setIsActive] = useState(true);
   const [rateType, setRateType] = useState<DeliveryRateTypeValue>("Flat");
   const [flatAmount, setFlatAmount] = useState("0");
@@ -58,10 +64,27 @@ export function AdminDeliveryZoneForm({ zoneId }: AdminDeliveryZoneFormProps) {
     enabled: !isNew,
   });
 
+  // All zones' cities, for the duplicate-across-zones hint below — a city
+  // can legitimately move zones, so this warns rather than blocks.
+  const { data: allZones } = useQuery({ queryKey: ["admin-delivery-zones"], queryFn: fetchZones });
+  const duplicateZonesByCity = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const otherZone of allZones ?? []) {
+      if (otherZone.id === zoneId) continue;
+      for (const city of otherZone.cities) {
+        const key = normalizeCity(city);
+        const names = map.get(key) ?? [];
+        if (!names.includes(otherZone.name)) names.push(otherZone.name);
+        map.set(key, names);
+      }
+    }
+    return map;
+  }, [allZones, zoneId]);
+
   if (zone && !seeded) {
     setSeeded(true);
     setName(zone.name);
-    setCitiesText(zone.cities.join(", "));
+    setCities(zone.cities);
     setIsActive(zone.isActive);
     if (zone.rate) {
       setRateType(zone.rate.rateType);
@@ -75,7 +98,6 @@ export function AdminDeliveryZoneForm({ zoneId }: AdminDeliveryZoneFormProps) {
   async function handleSaveZone() {
     setError(null);
     setSaved(false);
-    const cities = citiesText.split(",").map((city) => city.trim()).filter(Boolean);
 
     try {
       if (isNew) {
@@ -125,11 +147,11 @@ export function AdminDeliveryZoneForm({ zoneId }: AdminDeliveryZoneFormProps) {
           <Input id="zone-name" value={name} onChange={(event) => setName(event.target.value)} />
         </div>
         <div>
-          <Label htmlFor="zone-cities">Cities (comma-separated)</Label>
-          <Input id="zone-cities" value={citiesText} onChange={(event) => setCitiesText(event.target.value)} placeholder="Colombo, Dehiwala, Mount Lavinia" />
+          <Label htmlFor="zone-cities">Cities</Label>
+          <ZoneCitiesInput cities={cities} onChange={setCities} duplicateZonesByCity={duplicateZonesByCity} />
         </div>
         <CheckboxOption label="Active" checked={isActive} onCheckedChange={setIsActive} />
-        <Button type="button" className="w-fit" onClick={handleSaveZone} disabled={!name.trim() || !citiesText.trim()}>
+        <Button type="button" className="w-fit" onClick={handleSaveZone} disabled={!name.trim() || cities.length === 0}>
           {isNew ? "Create zone" : "Save zone"}
         </Button>
       </div>

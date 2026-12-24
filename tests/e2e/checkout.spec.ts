@@ -101,7 +101,9 @@ test.describe("Checkout", () => {
     await expect(page.getByText(/Add LKR .* more for free shipping/)).toBeVisible();
     await page.getByRole("button", { name: "Continue to Payment" }).click();
 
-    // Step 3: Payment — mock success
+    // Step 3: Payment — select Card (the only method the mock/success flow
+    // below applies to), then mock success.
+    await page.getByRole("radio", { name: "Credit / Debit Card" }).check();
     await page.getByRole("radio", { name: /Mock payment — Success/ }).check();
     await page.getByRole("button", { name: "Pay now" }).click();
 
@@ -135,6 +137,7 @@ test.describe("Checkout", () => {
     await page.goto("/checkout");
     await fillAddressStep(page);
     await page.getByRole("button", { name: "Continue to Payment" }).click();
+    await page.getByRole("radio", { name: "Credit / Debit Card" }).check();
 
     // Decline first.
     await page.getByRole("radio", { name: /Mock payment — Decline/ }).check();
@@ -142,6 +145,12 @@ test.describe("Checkout", () => {
     await expect(page.getByText(/declined/i)).toBeVisible();
     // Still on the payment step — address/delivery state preserved.
     await expect(page.getByRole("heading", { name: "Payment" })).toBeVisible();
+
+    // A declined intent's Payment row can't be resurrected (see
+    // payment-step.tsx's comment on handleSelectMethod) — re-selecting
+    // Card creates a fresh intent to retry against.
+    await page.getByRole("radio", { name: "Bank Transfer" }).check();
+    await page.getByRole("radio", { name: "Credit / Debit Card" }).check();
 
     // Retry with success.
     await page.getByRole("radio", { name: /Mock payment — Success/ }).check();
@@ -185,6 +194,33 @@ test.describe("Checkout", () => {
     await expect(page.getByText("Campaign applied: E2E Avurudu Free Delivery")).toBeVisible();
   });
 
+  test("the City field suggests a deliverable city as the guest types, and selecting it fills the field", async ({ page }) => {
+    await seedZones();
+    const product = await seedProduct(7, "E2E Checkout Autocomplete Item", "1000.00");
+    await page.request.post("/api/cart/items", { data: { productId: product.id, quantity: 1 } });
+
+    await page.goto("/checkout");
+    await page.getByLabel("Email address").fill("guest@e2e-chk.test");
+    await page.getByLabel("Recipient name").fill("E2E Guest");
+    await page.getByLabel("Phone number").fill("+94 77 123 4567");
+    await page.getByLabel("Address line 1", { exact: true }).fill("42 Test Street");
+
+    // A deterministic prefix of the seeded "E2E Colombo" zone city —
+    // avoids relying on a hand-picked trigram similarity score (see
+    // city-suggestions-repository.test.ts's identical note).
+    const cityField = page.getByLabel("City", { exact: true });
+    await cityField.fill("E2E Colo");
+    const suggestion = page.getByRole("option", { name: "E2E Colombo" });
+    await expect(suggestion).toBeVisible();
+    await suggestion.click();
+    await expect(cityField).toHaveValue("E2E Colombo");
+
+    // The field stays free text — the suggestion is a convenience, never a
+    // constraint (the Delivery step still resolves normally after it).
+    await page.getByRole("button", { name: "Continue to Delivery" }).click();
+    await expect(page.getByText("E2E Western")).toBeVisible();
+  });
+
   test("a city with no zone shows the fail-safe message and blocks progress", async ({ page }) => {
     await seedZones();
     const product = await seedProduct(4, "E2E Checkout No Zone Item", "1000.00");
@@ -223,6 +259,7 @@ test.describe("Checkout", () => {
     await page.getByRole("button", { name: "Continue to Payment" }).click();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]); // Payment step
 
+    await page.getByRole("radio", { name: "Credit / Debit Card" }).check();
     await page.getByRole("radio", { name: /Mock payment — Success/ }).check();
     await page.getByRole("button", { name: "Pay now" }).click();
     await expect(page.getByRole("heading", { name: "Review & Place Order" })).toBeVisible();

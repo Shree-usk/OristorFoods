@@ -69,6 +69,13 @@ export const checkoutDeliverySchema = z.object({
 
 export type CheckoutDeliveryInput = z.infer<typeof checkoutDeliverySchema>;
 
+/** `GET /api/checkout/cities?q=...` — the Address step's typo-tolerant city autocomplete. Below 2 characters, pg_trgm similarity is too noisy to be useful, so the client simply doesn't query yet. */
+export const citySuggestionsQuerySchema = z.object({
+  q: z.string().trim().min(2).max(100),
+});
+
+export type CitySuggestionsQuery = z.infer<typeof citySuggestionsQuerySchema>;
+
 /** Story 4 (Payment Restriction). Mirrors the Prisma PaymentMethod enum's exact values. */
 export const paymentMethodSchema = z.enum(["Card", "BankTransfer", "CashOnDelivery"]);
 
