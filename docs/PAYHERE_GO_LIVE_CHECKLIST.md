@@ -39,6 +39,31 @@ set `PAYMENT_PROVIDER` back to `mock` and restart (see §6).
       reachable HTTPS URL — PayHere's `notify_url` must be reachable from
       PayHere's own servers. It cannot be `localhost` or an internal-only
       address.
+- [ ] **The target domain is a registered, approved "Integration" in
+      PayHere's live merchant portal** (Side Menu → Integrations → add
+      the domain → "Request to Allow" → **wait up to 24h for approval**).
+      This is PayHere's actual live-activation gate, separate from the
+      general merchant-account approval above — skipping it, or using a
+      domain/app that's still pending, produces a generic client-side
+      failure (PayHere's onsite SDK calls `onError` with something like
+      "Unable to initialize the payment at the moment." / "Unauthorized
+      Payment Request") with **zero trace in this app's own logs**,
+      because the failure never reaches our server at all. Confirm
+      approval status in the portal before testing, every time a new
+      domain (sandbox or live) goes live.
+- [ ] **The Merchant Secret used matches the one issued for this exact
+      domain's Integration record** — PayHere issues a distinct secret
+      per domain/app; reusing another domain's secret fails the same way
+      as an unapproved domain.
+- [ ] **Confirm the live Merchant ID does NOT start with the digit `1`.**
+      PayHere's own onsite JS SDK (`payhere.js`/`payhere-2.0.js`) silently
+      routes `startPayment()` to its **sandbox** endpoint whenever
+      `merchant_id` starts with `"1"` — the same convention as PayHere's
+      published sandbox demo ID, `1211149` — regardless of the
+      `sandbox: false` flag this app sends. A live merchant ID that
+      happens to start with `1` would misroute every live transaction to
+      sandbox and fail there, with no code-level fix possible (this is
+      PayHere's own SDK behavior, not something this app controls).
 
 ## 2. Sandbox verification FIRST — do not skip this
 
@@ -143,6 +168,27 @@ no code revert needed. Any `Payment` rows already created under
 `provider: "payhere"` are untouched and keep their real history; new
 checkouts simply go back through the mock provider until the issue is
 fixed.
+
+## 6a. Troubleshooting a client-side init failure ("Unable to initialize the payment at the moment." or similar)
+
+This exact wording is **PayHere's own onsite-SDK `onError` text**, passed
+through unmodified by `PayHereCheckoutButton` — it happens in a direct
+browser-to-payhere.lk call and never touches this app's backend at all,
+which is why application logs show nothing. Two log lines now exist to
+help diagnose it without ever logging a secret:
+- `[payhere.createIntent]` (server-side, `payhere-payment.provider.ts`) —
+  logs on every intent creation: `providerReference`, amount, currency, a
+  masked (last-4) merchant ID, and whether that ID starts with the digit
+  `1` (PayHere's own SDK treats that as sandbox regardless of the
+  `sandbox` flag — see §1).
+- `[payhere.client-error]` (server-side, `POST
+  /api/payments/payhere/client-error`) — logs PayHere's own `onError`
+  text, forwarded by the checkout button, correlated by
+  `providerReference` with the line above.
+Check both lines together for the failing `providerReference`, then work
+through §1's Integration-approval, per-domain-secret, and
+merchant-ID-prefix checks against PayHere's merchant portal — none of
+them are fixable by changing this codebase.
 
 ## 7. Known gaps — read before relying on this in production
 

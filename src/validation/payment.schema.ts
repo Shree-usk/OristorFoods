@@ -31,3 +31,20 @@ export const paymentStatusQuerySchema = z.object({
 });
 
 export type PaymentStatusQuery = z.infer<typeof paymentStatusQuerySchema>;
+
+/**
+ * `POST /api/payments/payhere/client-error` — diagnostic-only: PayHere's
+ * onsite SDK runs entirely in the browser, so a failure it reports via
+ * `onError` (e.g. "Unable to initialize the payment at the moment.") never
+ * otherwise reaches server-side application logs. This lets the checkout
+ * button forward that text so it's actually visible in production logs,
+ * correlated by `providerReference` with the intent-creation log line in
+ * payhere-payment.provider.ts. Carries no credentials and no customer PII —
+ * just the provider's own error string and the order reference.
+ */
+export const payhereClientErrorSchema = z.object({
+  providerReference: z.string().trim().min(1).max(128),
+  message: z.string().trim().min(1).max(500),
+});
+
+export type PayHereClientError = z.infer<typeof payhereClientErrorSchema>;

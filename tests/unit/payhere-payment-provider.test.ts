@@ -34,6 +34,7 @@ describe("PayHereProvider.createIntent", () => {
     expect(result.clientPayload).toMatchObject({
       merchant_id: MERCHANT_ID,
       order_id: result.providerReference,
+      items: `ORISTOR Foods - Order ${result.providerReference}`,
       amount: "1000.00",
       currency: "LKR",
       return_url: process.env.PAYHERE_RETURN_URL,
@@ -43,6 +44,21 @@ describe("PayHereProvider.createIntent", () => {
 
     const expectedHash = generateCheckoutHash({ merchantId: MERCHANT_ID, orderId: result.providerReference, amount: 1000, currency: "LKR", merchantSecret: MERCHANT_SECRET });
     expect(result.clientPayload?.hash).toBe(expectedHash);
+  });
+
+  it("includes the mandatory items field, distinct per order and not folded into the signed hash", async () => {
+    const provider = new PayHereProvider();
+    const first = await provider.createIntent({ amount: 1000, currency: "LKR" });
+    const second = await provider.createIntent({ amount: 1000, currency: "LKR" });
+
+    expect(first.clientPayload?.items).toBe(`ORISTOR Foods - Order ${first.providerReference}`);
+    expect(second.clientPayload?.items).not.toBe(first.clientPayload?.items);
+    // The hash must stay a pure function of merchant_id/order_id/amount/
+    // currency/secret — items changing per order must never change it for
+    // an otherwise-identical order_id/amount/currency.
+    expect(first.clientPayload?.hash).toBe(
+      generateCheckoutHash({ merchantId: MERCHANT_ID, orderId: first.providerReference, amount: 1000, currency: "LKR", merchantSecret: MERCHANT_SECRET }),
+    );
   });
 
   it("defaults the onsite SDK to sandbox mode when PAYHERE_ENV is unset", async () => {
