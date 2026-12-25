@@ -78,7 +78,11 @@
     "effect": "3.22.6",
     "next-auth": {
       "nodemailer": "$nodemailer"
-    }
+    },
+    "@auth/prisma-adapter": {
+      "nodemailer": "$nodemailer"
+    },
+    "mysql2": "3.27.0"
   },
   "allowScripts": {
     "@prisma/engines@7.10.1": true,
