@@ -46,17 +46,16 @@ export function PaymentStep() {
     enabled: paymentMethod === "BankTransfer",
   });
 
-  async function handleSelectMethod(method: PaymentMethod) {
+  // A fresh intent per attempt: a declined Card intent's Payment row stays
+  // Failed and can't be resurrected (payment.service.ts), so every method
+  // selection AND every retry of the same method starts clean at the
+  // current server-computed amount, with a brand-new provider reference.
+  // Pickup has no city to resolve a delivery charge from — the server
+  // charges 0 for it either way.
+  async function requestFreshIntent(method: PaymentMethod) {
     if (!isPickup && !address) return;
-    setPaymentError(null);
-    setPaymentMethod(method);
     setIsProcessing(true);
     try {
-      // A fresh intent per selection: a declined Card intent's Payment row
-      // stays Failed and can't be resurrected (payment.service.ts), so
-      // switching methods (or retrying) always starts clean at the
-      // current server-computed amount. Pickup has no city to resolve a
-      // delivery charge from — the server charges 0 for it either way.
       const freshIntent = await createPaymentIntent(isPickup ? null : address!.city, method, fulfilmentMethod ?? "Delivery");
       setIntent(freshIntent);
     } catch (error) {
@@ -64,6 +63,12 @@ export function PaymentStep() {
     } finally {
       setIsProcessing(false);
     }
+  }
+
+  async function handleSelectMethod(method: PaymentMethod) {
+    setPaymentError(null);
+    setPaymentMethod(method);
+    await requestFreshIntent(method);
   }
 
   async function handlePayCard() {
@@ -93,6 +98,14 @@ export function PaymentStep() {
 
   function handlePayHereFailed(reason: string) {
     setPaymentError(reason);
+    // The failed/dismissed/errored intent's Payment row is now Failed and
+    // can never be resurrected (payment.service.ts) — clearing it here
+    // disables PayHereCheckoutButton immediately (it requires
+    // intent?.clientPayload) until a fresh one lands, so a retry can never
+    // resend PayHere the same stale order_id a second payment attempt
+    // already failed under.
+    setIntent(null);
+    if (paymentMethod) void requestFreshIntent(paymentMethod);
   }
 
   function handleContinueManualMethod() {
