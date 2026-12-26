@@ -293,6 +293,24 @@ export function findOrderById(orderId: string) {
 }
 
 /**
+ * Order confirmation emails. Same additive-not-widening convention as
+ * findOrderByNumberWithPayment above — a separate function rather than
+ * changing findOrderById's own shape, so transitionOrderStatus's existing
+ * dispatched/delivered path (which calls findOrderById via
+ * notificationsConsumer's generic branch) keeps its exact return type.
+ * Includes `user` (email only) so the confirmation emails can display a
+ * registered customer's address without a second query.
+ */
+export function findOrderByIdWithPayment(orderId: string) {
+  return prisma.order.findUnique({
+    where: { id: orderId },
+    include: { items: true, payment: true, user: { select: { email: true } } },
+  });
+}
+
+export type OrderWithPayment = NonNullable<Awaited<ReturnType<typeof findOrderByIdWithPayment>>>;
+
+/**
  * Export fulfilment flow. A plain field write, deliberately independent
  * of OrderStatus's own transition state machine (readyForPickupAt is
  * informational/notification-triggering only, never a status) — an admin

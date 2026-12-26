@@ -24,6 +24,7 @@ export const companySettingSchema = z.object({
   pickupLocationName: z.preprocess(emptyToNull, z.string().trim().min(1).nullable().optional()),
   pickupLocationAddress: z.preprocess(emptyToNull, z.string().trim().min(1).nullable().optional()),
   pickupLocationMapUrl: z.preprocess(emptyToNull, z.string().trim().url("Enter a valid URL.").nullable().optional()),
+  orderNotificationEmail: z.preprocess(emptyToNull, z.string().trim().email("Enter a valid email.").nullable().optional()),
 });
 
 export const announcementBarSettingSchema = z.object({
@@ -109,6 +110,7 @@ export const lowStockThresholdSchema = z.object({
 export const updateNotificationTemplateSchema = z.object({
   subject: z.string().trim().min(1).nullable().optional(),
   body: z.string().trim().min(1).optional(),
+  bodyText: z.preprocess(emptyToNull, z.string().trim().min(1).nullable().optional()),
   isActive: z.boolean().optional(),
 });
 

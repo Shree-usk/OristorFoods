@@ -2995,6 +2995,14 @@ model NotificationTemplate {
   subject     String?
   // {{variableName}} placeholders, substituted by notification.service.ts.
   body        String
+  // Order confirmation emails. Email-only plain-text counterpart to
+  // `body` (which, for Email, now holds branded HTML) — sent as the
+  // message's `text` MIME part alongside `body`'s `html` part, so a
+  // client that can't render HTML still shows something. Null for a
+  // template whose `body` is already plain text (every pre-existing
+  // Email/SMS/WhatsApp row) — EmailProvider falls back to `body` itself
+  // in that case, so nothing changes for them.
+  bodyText    String?
   isActive    Boolean             @default(true)
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
@@ -3946,6 +3954,12 @@ model CompanySetting {
   pickupLocationName     String?
   pickupLocationAddress  String?
   pickupLocationMapUrl   String?
+  // Order confirmation emails. Internal "new order" alert recipient —
+  // admin-configurable per CLAUDE.md's Admin Console Principle, defaults
+  // to order@oristor.com in code (system-settings.service.ts) when unset
+  // rather than here, matching pickupLocation*'s own "null until an admin
+  // has saved a value" convention.
+  orderNotificationEmail String?
   updatedAt              DateTime @updatedAt
 }
 

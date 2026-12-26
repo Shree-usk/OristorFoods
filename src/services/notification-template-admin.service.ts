@@ -20,6 +20,7 @@ export async function listTemplatesForAdmin(adminUserId: string) {
 export interface UpdateTemplateInput {
   subject?: string | null;
   body?: string;
+  bodyText?: string | null;
   isActive?: boolean;
 }
 

@@ -243,7 +243,7 @@ describe("referralConsumer — qualifying order and payout", () => {
     await placeOrderFor(referred.id, "1000.00"); // a second order must not re-notify
 
     expect(mockEmailSend).toHaveBeenCalledTimes(1);
-    expect(mockEmailSend).toHaveBeenCalledWith(referrer.email, "s", "Points: 75");
+    expect(mockEmailSend).toHaveBeenCalledWith(referrer.email, "s", "Points: 75", undefined);
     const logs = await prisma.notificationLog.findMany({ where: { userId: referrer.id, templateKey: "referral.qualified", channel: "Email" } });
     expect(logs).toHaveLength(1);
     expect(logs[0].status).toBe("Sent");
