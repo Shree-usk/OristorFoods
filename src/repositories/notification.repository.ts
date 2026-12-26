@@ -22,6 +22,7 @@ export function findTemplateById(id: string, client: Client = prisma) {
 export interface UpdateTemplateInput {
   subject?: string | null;
   body?: string;
+  bodyText?: string | null;
   isActive?: boolean;
 }
 

@@ -1,14 +1,16 @@
-import { Prisma, type NotificationChannel } from "@/generated/prisma/client";
+import { Prisma, type NotificationChannel, type PaymentMethod, type PaymentStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import * as notificationRepository from "@/repositories/notification.repository";
 import type { CreateLogInput } from "@/repositories/notification.repository";
 import * as orderRepository from "@/repositories/order.repository";
+import type { OrderWithPayment } from "@/repositories/order.repository";
 import { EmailProvider } from "@/services/notification/email.provider";
 import type { NotificationProvider } from "@/services/notification/notification-provider.interface";
 import { MockSmsProvider } from "@/services/notification/sms.provider";
 import { MockWhatsappProvider } from "@/services/notification/whatsapp.provider";
 import { NotificationProviderUnconfiguredError } from "@/services/notification.errors";
 import type { OrderEventConsumer, OrderEventType } from "@/services/order-integration.service";
+import { getOrderNotificationEmail } from "@/services/system-settings.service";
 
 /**
  * Transactional (event-triggered, one-to-one) notifications only — bulk
@@ -149,9 +151,11 @@ async function dispatchAndLog(input: {
   triggeringEventId: string;
   subject: string | null;
   body: string;
+  /** Email-only plain-text counterpart to `body` — see NotificationProvider.send's own doc comment. */
+  textBody?: string;
 }): Promise<void> {
   const provider = getProviderForChannel(input.channel);
-  const result = await provider.send(input.recipient, input.subject, input.body);
+  const result = await provider.send(input.recipient, input.subject, input.body, input.textBody);
 
   await writeLog({
     userId: input.userId,
@@ -166,7 +170,15 @@ async function dispatchAndLog(input: {
   });
 }
 
-async function sendToChannel(channel: NotificationChannel, recipient: string | null, input: SendNotificationInput): Promise<void> {
+/**
+ * The shared per-channel send: dedup check, template lookup+render,
+ * dispatch+log. Two callers: sendNotification's own loop below (customer
+ * notifications, consent-gated per resolveChannelTargets) and
+ * handleOrderConfirmedNotifications's internal "new order" alert (not
+ * customer-facing, no consent to resolve — the recipient is an
+ * admin-configured mailbox, always attempted).
+ */
+export async function sendToChannel(channel: NotificationChannel, recipient: string | null, input: SendNotificationInput): Promise<void> {
   const dedupRecipient = recipient ?? NO_CONTACT_PLACEHOLDER;
 
   // The idempotent short-circuit — checked before ever calling a provider,
@@ -202,7 +214,8 @@ async function sendToChannel(channel: NotificationChannel, recipient: string | n
 
   const subject = template.subject ? renderTemplate(template.subject, input.variables) : null;
   const body = renderTemplate(template.body, input.variables);
-  await dispatchAndLog({ userId: input.userId, recipient, channel, templateKey: input.templateKey, triggeringEventId: input.triggeringEventId, subject, body });
+  const textBody = template.bodyText ? renderTemplate(template.bodyText, input.variables) : undefined;
+  await dispatchAndLog({ userId: input.userId, recipient, channel, templateKey: input.templateKey, triggeringEventId: input.triggeringEventId, subject, body, textBody });
 }
 
 export interface SendCampaignMessageInput {
@@ -265,9 +278,181 @@ const ORDER_EVENT_TEMPLATE_KEYS: Partial<Record<OrderEventType, string>> = {
   "order.ready_for_pickup": "order.ready_for_pickup",
 };
 
+// --- order.confirmed: customer confirmation + internal "new order" alert ---
+//
+// Both emails share one variable set, built once per order.confirmed
+// event — the two templates just reference different subsets of it
+// ({{adminOrderUrl}} only makes sense in the internal one, for example).
+// This is the richer content the brief asks for (products, address,
+// payment status, discounts, totals, a tracking/admin link), on top of
+// order.confirmed's original orderNumber/grandTotal/currency.
+
+const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  Card: "Card",
+  BankTransfer: "Direct Bank Transfer",
+  CashOnDelivery: "Cash on Delivery",
+};
+
+function paymentStatusLabel(paymentMethod: PaymentMethod, paymentStatus: PaymentStatus | undefined): string {
+  if (paymentStatus === "Succeeded") return "Paid";
+  if (paymentStatus === "Refunded") return "Refunded";
+  if (paymentMethod === "CashOnDelivery") return "Pay on delivery";
+  if (paymentMethod === "BankTransfer") return "Awaiting bank transfer confirmation";
+  return paymentStatus ?? "Pending";
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+}
+
+function formatOrderItemsHtml(items: OrderWithPayment["items"]): string {
+  return items
+    .map((item) => {
+      const name = escapeHtml(item.variantName ? `${item.productName} (${item.variantName})` : item.productName);
+      const lineTotal = (item.unitPrice.toNumber() * item.quantity).toFixed(2);
+      return `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #E5DED5;">${name}</td>
+        <td style="padding:8px 0;border-bottom:1px solid #E5DED5;text-align:center;">${item.quantity}</td>
+        <td style="padding:8px 0;border-bottom:1px solid #E5DED5;text-align:right;">${lineTotal}</td>
+      </tr>`;
+    })
+    .join("\n");
+}
+
+function formatOrderItemsText(items: OrderWithPayment["items"]): string {
+  return items
+    .map((item) => {
+      const name = item.variantName ? `${item.productName} (${item.variantName})` : item.productName;
+      const lineTotal = (item.unitPrice.toNumber() * item.quantity).toFixed(2);
+      return `  ${item.quantity} x ${name} — ${lineTotal}`;
+    })
+    .join("\n");
+}
+
+function formatAddressHtml(order: OrderWithPayment): string {
+  const lines = [order.shipRecipientName, order.shipLine1, order.shipLine2, [order.shipCity, order.shipDistrict].filter(Boolean).join(", "), order.shipPostalCode, order.shipPhone].filter(
+    (line): line is string => Boolean(line && line.trim()),
+  );
+  return lines.map((line) => escapeHtml(line)).join("<br />\n");
+}
+
+function formatAddressText(order: OrderWithPayment): string {
+  const lines = [order.shipRecipientName, order.shipLine1, order.shipLine2, [order.shipCity, order.shipDistrict].filter(Boolean).join(", "), order.shipPostalCode, order.shipPhone].filter(
+    (line): line is string => Boolean(line && line.trim()),
+  );
+  return lines.join("\n");
+}
+
+/** A discount/tax row is omitted entirely (both HTML and text) when the order has none — no "LKR 0.00" clutter. */
+function moneyRowHtml(label: string, amount: string | null): string {
+  if (!amount || Number(amount) === 0) return "";
+  return `<tr><td style="padding:2px 0;">${escapeHtml(label)}</td><td style="padding:2px 0;text-align:right;">${amount}</td></tr>`;
+}
+
+function moneyRowText(label: string, amount: string | null): string {
+  if (!amount || Number(amount) === 0) return "";
+  return `${label}: ${amount}\n`;
+}
+
+function siteUrl(): string {
+  return process.env.NEXT_PUBLIC_SITE_URL ?? "https://oristor.com";
+}
+
+/** Pure and exported for testability — every value both templates ({{...}}) draw from. */
+export function buildOrderEmailVariables(order: OrderWithPayment): Record<string, string | number> {
+  // Order carries no currency column of its own — every amount on it is
+  // LKR by storewide convention, same hardcoded constant the pre-existing
+  // order.confirmed/dispatched/etc. variables already used.
+  const currency = "LKR";
+  const paymentMethod = order.paymentMethod;
+  const discountLabel = order.discountLabel ? `${order.discountLabel} (-${order.discount.toFixed(2)})` : null;
+  const customerEmail = order.guestEmail ?? order.user?.email ?? "";
+  const trackingUrl = order.userId ? `${siteUrl()}/account/orders/${order.orderNumber}` : `${siteUrl()}/checkout/confirmation/${order.orderNumber}`;
+
+  return {
+    orderNumber: order.orderNumber,
+    orderDate: order.createdAt.toISOString().slice(0, 10),
+    customerName: order.shipRecipientName,
+    customerEmail,
+    customerPhone: order.shipPhone,
+    itemsHtml: formatOrderItemsHtml(order.items),
+    itemsText: formatOrderItemsText(order.items),
+    shippingAddressHtml: formatAddressHtml(order),
+    shippingAddressText: formatAddressText(order),
+    subtotal: order.subtotal.toFixed(2),
+    deliveryCharge: order.deliveryCharge.toFixed(2),
+    discountRowHtml: moneyRowHtml(discountLabel ?? "Discount", order.discount.toFixed(2)),
+    discountRowText: moneyRowText(discountLabel ?? "Discount", order.discount.toFixed(2)),
+    taxRowHtml: moneyRowHtml("Tax", order.tax.toFixed(2)),
+    taxRowText: moneyRowText("Tax", order.tax.toFixed(2)),
+    grandTotal: order.grandTotal.toFixed(2),
+    currency,
+    paymentMethod: PAYMENT_METHOD_LABELS[paymentMethod],
+    paymentStatus: paymentStatusLabel(paymentMethod, order.payment?.status),
+    trackingUrl,
+    adminOrderUrl: `${siteUrl()}/admin/orders/${order.id}`,
+  };
+}
+
+/**
+ * The internal "new order" alert — not customer-facing, so it skips
+ * sendNotification's consent/opt-in resolution entirely (an admin
+ * mailbox has no NotificationPreference row and needs none) and calls
+ * sendToChannel directly. Recipient is admin-configurable
+ * (system-settings.service.ts::getOrderNotificationEmail), defaulting to
+ * order@oristor.com. Shares order.confirmed's own NotificationLog dedup
+ * key shape (triggeringEventId + templateKey + channel + recipient) —
+ * keyed on the SAME eventId as the customer email but a different
+ * templateKey, so the two dedup independently and a retried/replayed
+ * order.confirmed event can never double-send either one.
+ */
+async function sendInternalNewOrderAlert(eventId: string, variables: Record<string, string | number>): Promise<void> {
+  const recipient = await getOrderNotificationEmail();
+  await sendToChannel("Email", recipient, {
+    userId: null,
+    templateKey: "order.new_internal",
+    variables,
+    triggeringEventId: eventId,
+  });
+}
+
+async function handleOrderConfirmedNotifications(eventId: string, orderId: string): Promise<void> {
+  const order = await orderRepository.findOrderByIdWithPayment(orderId);
+  if (!order) return;
+
+  const variables = buildOrderEmailVariables(order);
+
+  // Each email is isolated — one failing (provider error, missing
+  // template, bad admin-configured address) must never block the other,
+  // and neither may ever throw back to emitOrderEvent's caller (the
+  // order/payment flow that already succeeded by the time this runs).
+  try {
+    await sendNotification({
+      userId: order.userId,
+      recipientOverrideEmail: order.guestEmail,
+      templateKey: "order.confirmed",
+      variables,
+      triggeringEventId: eventId,
+    });
+  } catch (error) {
+    console.error(`[notification] failed to send customer order-confirmation email for order ${order.orderNumber}`, error);
+  }
+
+  try {
+    await sendInternalNewOrderAlert(eventId, variables);
+  } catch (error) {
+    console.error(`[notification] failed to send internal new-order alert for order ${order.orderNumber}`, error);
+  }
+}
+
 /** Order-lifecycle notifications — see this file's header comment for why this is event-driven while points-earned/referral-qualified aren't. */
 export const notificationsConsumer: OrderEventConsumer = {
   async onOrderEvent(eventId, type, orderId, payload) {
+    if (type === "order.confirmed") {
+      await handleOrderConfirmedNotifications(eventId, orderId);
+      return;
+    }
+
     const templateKey = ORDER_EVENT_TEMPLATE_KEYS[type];
     if (!templateKey) return;
 

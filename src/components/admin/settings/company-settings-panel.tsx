@@ -24,6 +24,7 @@ const EMPTY_VALUES: CompanySettingInput = {
   pickupLocationName: "",
   pickupLocationAddress: "",
   pickupLocationMapUrl: "",
+  orderNotificationEmail: "",
 };
 
 /**
@@ -58,6 +59,7 @@ export function CompanySettingsPanel() {
       pickupLocationName: data.pickupLocationName ?? "",
       pickupLocationAddress: data.pickupLocationAddress ?? "",
       pickupLocationMapUrl: data.pickupLocationMapUrl ?? "",
+      orderNotificationEmail: data.orderNotificationEmail ?? "",
     });
   }
 
@@ -175,6 +177,20 @@ export function CompanySettingsPanel() {
             onChange={(event) => setField("pickupLocationMapUrl", event.target.value)}
           />
         </div>
+      </div>
+
+      <div>
+        <Label htmlFor="company-order-notification-email">New-order alert recipient</Label>
+        <p className="mb-2 text-small text-charcoal/60">
+          Where the internal &ldquo;new order&rdquo; email goes. Defaults to order@oristor.com when left blank.
+        </p>
+        <Input
+          id="company-order-notification-email"
+          type="email"
+          placeholder="order@oristor.com"
+          value={values.orderNotificationEmail ?? ""}
+          onChange={(event) => setField("orderNotificationEmail", event.target.value)}
+        />
       </div>
 
       <Button type="button" className="w-fit" onClick={handleSave}>

@@ -10884,3 +10884,123 @@ Bulk initial loading of a large city list was already solved by the
 existing CSV import (`bulkImportDeliveryZonesAdmin`, cities separated by
 `;` not `,` there) — this chip input is for the everyday edit experience
 on an already-populated zone, not a replacement for that import path.
+
+## 2026-12-26 — Order confirmation emails (internal alert + branded customer confirmation)
+
+Two automated emails on every confirmed order: a branded confirmation to
+the customer, and a "new order" alert to an internal mailbox
+(admin-configurable, defaults to `order@oristor.com`). Both reuse the
+existing STORY-032 notification pipeline end to end rather than adding a
+parallel send path — the only genuinely new wiring is two template rows
+and one new `CompanySetting` field.
+
+**Why no new trigger logic was needed.** `order.service.ts::createOrder`
+already emits `order.confirmed` exactly once per genuinely new order (a
+replayed `idempotencyKey` returns the existing order without
+re-emitting), and `checkout.service.ts::placeOrder` already gates
+`createOrder` on a confirmed payment (Card requires `Succeeded`;
+BankTransfer/CashOnDelivery just require not `Failed`). That already
+satisfies "trigger only after payment is verified or COD is accepted,
+never for failed/pending paid methods" and "never double-send on a
+retried callback" with zero changes to checkout or payment code — this
+story only had to hang new behaviour off an event that already had the
+right guarantees. `notification.service.ts`'s existing
+`NotificationLog` unique constraint (`triggeringEventId`, `templateKey`,
+`channel`, `recipient`), checked before a provider is ever called, is
+what makes a duplicate `order.confirmed` emission a no-op for both new
+emails — confirmed by a test that replays the same event id twice and
+asserts the provider was called exactly once per template.
+
+**New pipeline logic, added in `notification.service.ts`:**
+`buildOrderEmailVariables(order)` is a pure, exported function that turns
+an `Order` (with its `items`/`payment`/`user` relations — a new
+`findOrderByIdWithPayment` in `order.repository.ts`) into every
+`{{merge field}}` both templates use (items table, address block,
+discount/tax rows — omitted entirely, not rendered as "LKR 0.00", when
+the order has none — payment status label, and a tracking link that
+branches on `order.userId`: `/account/orders/...` for a registered
+customer, `/checkout/confirmation/...` for a guest). The `order.confirmed`
+branch of `notificationsConsumer.onOrderEvent` calls it once, then fires
+the customer send (via the existing `sendNotification`, so consent/opt-in
+resolution is unchanged) and the internal alert (via the newly-exported
+`sendToChannel`, bypassing consent resolution since it's not a customer
+notification) in two independent `try`/`catch` blocks — one failing never
+blocks or throws past the other, satisfying "email failure must not fail
+the order."
+
+**Gap found and fixed: HTML had no way to actually reach an inbox.**
+`EmailProvider.send` only ever set nodemailer's `text` option — never
+`html` — so no email template's markup, past or future, could render as
+anything but an HTML-escaped wall of text in the inbox. Fixed by widening
+`NotificationProvider.send` with an optional 4th `textBody` parameter and
+having `EmailProvider` send `html: body, text: textBody ?? body`. Backward
+compatible: every pre-existing Email template's `body` is plain text with
+no markup, so it renders identically as both parts until an admin adds
+real HTML.
+
+**Schema:** `NotificationTemplate.bodyText` (nullable `String`) — the
+plain-text fallback MIME part, same `{{...}}` substitution, admin-editable
+via a new "Plain-text fallback" field in the Notification Templates panel
+(Email channel only; a second "Preview plain-text" button mirrors the
+existing HTML preview, which itself moved from escaped text to a
+sandboxed `<iframe srcDoc>` now that `body` is real HTML for this
+template). `CompanySetting.orderNotificationEmail` (nullable `String`) —
+the internal alert's recipient, editable in the Company Settings panel;
+code applies the `order@oristor.com` default
+(`system-settings.service.ts::getOrderNotificationEmail()`) rather than a
+DB default, matching this model's existing
+"null-until-an-admin-sets-it" fields.
+
+**Migration:** `20261226070609_add_order_notification_fields` — two
+additive, nullable columns, no backfill needed. Generated via this
+project's standard PGlite-bypass recipe (`prisma migrate diff
+--from-config-datasource --to-schema=prisma/schema.prisma --script` →
+hand-written migration file → `prisma db push` → `prisma migrate resolve
+--applied`), not `prisma migrate dev` (see this doc's STORY-001 entry).
+On staging/production, `npx prisma migrate deploy` applies it normally —
+`migrate deploy` never touches a shadow database, so none of the local
+PGlite workaround applies there.
+
+**Production rollout, in order:**
+1. `npx prisma migrate deploy` (adds the two nullable columns; no app
+   downtime, no data change).
+2. `npx tsx scripts/upgrade-order-confirmation-emails.ts` against that
+   same database — a new, deliberately narrow one-off script. It does
+   **not** call `seedNotificationTemplates()` (now idempotent via
+   `upsert`, but still touches all 12 template types): on an
+   already-seeded database that would silently overwrite any Email
+   subject/body a business-team admin has since customized through the
+   console. The script instead only creates the brand-new
+   `order.new_internal`/Email row if it's missing, and backfills
+   `order.confirmed`/Email's `bodyText` only when still `null`, leaving
+   its existing `subject`/`body` completely untouched either way.
+3. Nothing else — `orderNotificationEmail` needs no migration step; it's
+   `null` (→ the `order@oristor.com` default) until an admin sets it.
+
+No PayHere, SMTP credential, or checkout-logic changes were made or
+needed; `EmailProvider`'s change is additive-only to its own interface and
+keeps every other channel (SMS/WhatsApp, which ignore the new parameter)
+untouched.
+
+Test coverage (`tests/unit/order-confirmation-emails.test.ts`): unit
+tests for `buildOrderEmailVariables` (discount/tax row omission, payment
+status labels, guest-vs-registered tracking links); integration tests
+against hand-built orders for the default vs admin-configured internal
+recipient, duplicate-event replay (provider called once per template, not
+twice), and isolated provider failure (one send failing doesn't block or
+fail the other); and full end-to-end tests through the real
+`checkout.service.placeOrder()` pipeline for a Cash on Delivery order, a
+Card payment confirmed successful, a declined Card payment (rejects
+before any order or email exists — zero `NotificationLog` rows), and a
+retried `placeOrder` call reusing the same `idempotencyKey` (no
+double-send). Reuses `checkout-service.test.ts`'s own fixture
+conventions (`makeProduct`, `makeZone`, `guestCartWith`,
+`seedPaymentMethods`) rather than building new ones.
+
+**Test-infra note (affects any future test touching notifications):**
+`tests/unit/global-setup.ts` truncates every table before the suite runs,
+so a test can't rely on `prisma/seed-notifications.ts` having already run
+against the dev DB by hand — this test file calls
+`seedNotificationTemplates()` itself in `beforeEach`, both to get the
+real production template content under test and as an incidental
+regression check on the seed function.
