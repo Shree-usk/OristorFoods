@@ -101,37 +101,45 @@ async function placeOrder() {
   return createOrder(orderInput({ idempotencyKey: crypto.randomUUID(), paymentId: payment.id, cartId: cart.id, items: [lineFor(product, 2)] }));
 }
 
+// createOrder now emits two events per placed order (order.confirmed, then
+// order.payment_confirmed — see docs/architecture-decisions.md's order
+// confirmation emails entry) — every consumer here filters to
+// "order.confirmed" so these fan-out tests stay about what they're
+// actually testing (every registered consumer runs for ONE event, in
+// registration order) regardless of how many order-lifecycle event types
+// exist.
 describe("order-integration fan-out (STORY-031)", () => {
   it("invokes every registered consumer for the same event", async () => {
     const calls: string[] = [];
-    const consumerA: OrderEventConsumer = { async onOrderEvent() { calls.push("A"); } };
-    const consumerB: OrderEventConsumer = { async onOrderEvent() { calls.push("B"); } };
+    const consumerA: OrderEventConsumer = { async onOrderEvent(_id, type) { if (type === "order.confirmed") calls.push("A"); } };
+    const consumerB: OrderEventConsumer = { async onOrderEvent(_id, type) { if (type === "order.confirmed") calls.push("B"); } };
     registerOrderEventConsumer(consumerA);
     registerOrderEventConsumer(consumerB);
 
     const { order } = await placeOrder();
 
     expect(calls).toEqual(["A", "B"]);
-    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id } });
+    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id, eventType: "order.confirmed" } });
     expect(event.status).toBe("Processed");
   });
 
   it("one consumer failing doesn't block another, but the event is marked Failed", async () => {
     const calls: string[] = [];
     const failing: OrderEventConsumer = {
-      async onOrderEvent() {
+      async onOrderEvent(_id, type) {
+        if (type !== "order.confirmed") return;
         calls.push("failing");
         throw new Error("boom");
       },
     };
-    const succeeding: OrderEventConsumer = { async onOrderEvent() { calls.push("succeeding"); } };
+    const succeeding: OrderEventConsumer = { async onOrderEvent(_id, type) { if (type === "order.confirmed") calls.push("succeeding"); } };
     registerOrderEventConsumer(failing);
     registerOrderEventConsumer(succeeding);
 
     const { order } = await placeOrder();
 
     expect(calls).toEqual(["failing", "succeeding"]);
-    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id } });
+    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id, eventType: "order.confirmed" } });
     expect(event.status).toBe("Failed");
     expect(event.error).toBe("boom");
   });
@@ -139,7 +147,7 @@ describe("order-integration fan-out (STORY-031)", () => {
   it("falls back to the default logging consumer when nothing is registered", async () => {
     const { order } = await placeOrder();
 
-    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id } });
+    const event = await prisma.orderIntegrationEvent.findFirstOrThrow({ where: { orderId: order.id, eventType: "order.confirmed" } });
     expect(event.status).toBe("Processed"); // the logging fallback never throws
   });
 });
