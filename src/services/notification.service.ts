@@ -271,21 +271,25 @@ export async function sendNotification(input: SendNotificationInput): Promise<vo
 }
 
 const ORDER_EVENT_TEMPLATE_KEYS: Partial<Record<OrderEventType, string>> = {
-  "order.confirmed": "order.confirmed",
   "order.dispatched": "order.dispatched",
   "order.delivered": "order.delivered",
   "order.cancelled": "order.cancelled",
   "order.ready_for_pickup": "order.ready_for_pickup",
+  // Deliberately no "order.confirmed" entry — order.payment_confirmed
+  // (handled by its own branch below) covers that template key for every
+  // channel already, at the right time for every payment method.
 };
 
-// --- order.confirmed: customer confirmation + internal "new order" alert ---
+// --- order.payment_confirmed: customer confirmation + internal "new order" alert ---
 //
-// Both emails share one variable set, built once per order.confirmed
+// Both emails share one variable set, built once per order.payment_confirmed
 // event — the two templates just reference different subsets of it
 // ({{adminOrderUrl}} only makes sense in the internal one, for example).
 // This is the richer content the brief asks for (products, address,
 // payment status, discounts, totals, a tracking/admin link), on top of
-// order.confirmed's original orderNumber/grandTotal/currency.
+// order.confirmed's original orderNumber/grandTotal/currency. Both still
+// use the "order.confirmed" NotificationTemplate key — that identifies
+// the template content, independent of which OrderEventType triggers it.
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   Card: "Card",
@@ -400,11 +404,11 @@ export function buildOrderEmailVariables(order: OrderWithPayment): Record<string
  * mailbox has no NotificationPreference row and needs none) and calls
  * sendToChannel directly. Recipient is admin-configurable
  * (system-settings.service.ts::getOrderNotificationEmail), defaulting to
- * order@oristor.com. Shares order.confirmed's own NotificationLog dedup
- * key shape (triggeringEventId + templateKey + channel + recipient) —
- * keyed on the SAME eventId as the customer email but a different
- * templateKey, so the two dedup independently and a retried/replayed
- * order.confirmed event can never double-send either one.
+ * order@oristor.com. Shares the customer email's own NotificationLog
+ * dedup key shape (triggeringEventId + templateKey + channel + recipient)
+ * — keyed on the SAME eventId (the order.payment_confirmed event) but a
+ * different templateKey, so the two dedup independently and a
+ * retried/replayed event can never double-send either one.
  */
 async function sendInternalNewOrderAlert(eventId: string, variables: Record<string, string | number>): Promise<void> {
   const recipient = await getOrderNotificationEmail();
@@ -448,7 +452,7 @@ async function handleOrderConfirmedNotifications(eventId: string, orderId: strin
 /** Order-lifecycle notifications — see this file's header comment for why this is event-driven while points-earned/referral-qualified aren't. */
 export const notificationsConsumer: OrderEventConsumer = {
   async onOrderEvent(eventId, type, orderId, payload) {
-    if (type === "order.confirmed") {
+    if (type === "order.payment_confirmed") {
       await handleOrderConfirmedNotifications(eventId, orderId);
       return;
     }

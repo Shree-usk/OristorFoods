@@ -10,6 +10,7 @@ import { confirmPayment } from "@/services/payment.service";
 import { registerOrderEventConsumer, resetOrderEventConsumerForTesting } from "@/services/order-integration.service";
 import { buildOrderEmailVariables, notificationsConsumer } from "@/services/notification.service";
 import { findOrderByIdWithPayment } from "@/repositories/order.repository";
+import { transitionOrderStatus } from "@/services/order.service";
 import { seedNotificationTemplates } from "../../prisma/seed-notifications";
 
 const { mockEmailSend } = vi.hoisted(() => ({ mockEmailSend: vi.fn() }));
@@ -183,7 +184,7 @@ describe("notificationsConsumer — order.confirmed sends both the customer conf
   it("sends a customer email to the guest address and an internal alert to the default order@oristor.com", async () => {
     const { order } = await makeConfirmedOrder({ paymentMethod: "CashOnDelivery", paymentStatus: "Pending", guestEmail: "cod-guest@test.com" });
 
-    await notificationsConsumer.onOrderEvent("evt-cod-1", "order.confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
+    await notificationsConsumer.onOrderEvent("evt-cod-1", "order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
 
     expect(mockEmailSend).toHaveBeenCalledWith("cod-guest@test.com", expect.any(String), expect.any(String), expect.any(String));
     expect(mockEmailSend).toHaveBeenCalledWith("order@oristor.com", expect.any(String), expect.any(String), expect.any(String));
@@ -198,7 +199,7 @@ describe("notificationsConsumer — order.confirmed sends both the customer conf
     await prisma.companySetting.upsert({ where: { id: "global" }, create: { id: "global", orderNotificationEmail: "ops@oristor.com" }, update: { orderNotificationEmail: "ops@oristor.com" } });
     const { order } = await makeConfirmedOrder();
 
-    await notificationsConsumer.onOrderEvent("evt-custom-recipient", "order.confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
+    await notificationsConsumer.onOrderEvent("evt-custom-recipient", "order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
 
     expect(mockEmailSend).toHaveBeenCalledWith("ops@oristor.com", expect.any(String), expect.any(String), expect.any(String));
     expect(mockEmailSend).not.toHaveBeenCalledWith("order@oristor.com", expect.anything(), expect.anything(), expect.anything());
@@ -207,8 +208,8 @@ describe("notificationsConsumer — order.confirmed sends both the customer conf
   it("never sends either email twice for the same order.confirmed event replayed (a duplicate/retried callback)", async () => {
     const { order } = await makeConfirmedOrder();
 
-    await notificationsConsumer.onOrderEvent("evt-dup-1", "order.confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
-    await notificationsConsumer.onOrderEvent("evt-dup-1", "order.confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
+    await notificationsConsumer.onOrderEvent("evt-dup-1", "order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
+    await notificationsConsumer.onOrderEvent("evt-dup-1", "order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: null });
 
     // One customer send + one internal send = 2 provider calls total, not 4.
     expect(mockEmailSend).toHaveBeenCalledTimes(2);
@@ -221,7 +222,7 @@ describe("notificationsConsumer — order.confirmed sends both the customer conf
       return { status: "sent", providerReference: "mock-email-ref" };
     });
 
-    await expect(notificationsConsumer.onOrderEvent("evt-fail-1", "order.confirmed", order.id, { orderNumber: order.orderNumber, userId: null })).resolves.toBeUndefined();
+    await expect(notificationsConsumer.onOrderEvent("evt-fail-1", "order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: null })).resolves.toBeUndefined();
 
     const customerLog = await prisma.notificationLog.findFirstOrThrow({ where: { templateKey: "order.confirmed", recipient: "fails@test.com" } });
     expect(customerLog.status).toBe("Failed");
@@ -310,5 +311,36 @@ describe("end-to-end via the real checkout pipeline", () => {
     expect(second.replayed).toBe(true);
     // One customer send + one internal send, not two of each.
     expect(mockEmailSend).toHaveBeenCalledTimes(2);
+  });
+
+  it("a real Bank Transfer checkout sends neither email until an admin confirms the order after reconciling the deposit off-system", async () => {
+    await makeZone();
+    const product = await makeProduct();
+    const cookie = await guestCartWith(product.id, 1);
+    const intent = await createIntentForCart(null, cookie, "Colombo", "BankTransfer");
+
+    const placed = await placeOrder(null, cookie, {
+      idempotencyKey: crypto.randomUUID(),
+      address,
+      guestEmail: "bank-e2e@test.com",
+      providerReference: intent.providerReference,
+      paymentMethod: "BankTransfer",
+    });
+
+    const pendingOrder = await prisma.order.findUniqueOrThrow({ where: { orderNumber: placed.orderNumber } });
+    expect(pendingOrder.status).toBe("PendingConfirmation");
+    // Placing the order fires order.confirmed (rewards/referral crediting,
+    // unaffected by this story) but must NOT fire order.payment_confirmed
+    // yet — the bank deposit hasn't been reconciled.
+    expect(mockEmailSend).not.toHaveBeenCalled();
+
+    await transitionOrderStatus(pendingOrder.id, "Confirmed", "admin:test");
+
+    expect(mockEmailSend).toHaveBeenCalledWith("bank-e2e@test.com", expect.any(String), expect.any(String), expect.any(String));
+    expect(mockEmailSend).toHaveBeenCalledWith("order@oristor.com", expect.any(String), expect.any(String), expect.any(String));
+
+    const confirmedOrder = await findOrderByIdWithPayment(pendingOrder.id);
+    expect(confirmedOrder!.payment!.status).toBe("Succeeded"); // applyStatusTransition's own BankTransfer side-effect
+    expect(buildOrderEmailVariables(confirmedOrder!).paymentStatus).toBe("Paid");
   });
 });

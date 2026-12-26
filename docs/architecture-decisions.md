@@ -10894,22 +10894,54 @@ existing STORY-032 notification pipeline end to end rather than adding a
 parallel send path — the only genuinely new wiring is two template rows
 and one new `CompanySetting` field.
 
-**Why no new trigger logic was needed.** `order.service.ts::createOrder`
-already emits `order.confirmed` exactly once per genuinely new order (a
-replayed `idempotencyKey` returns the existing order without
-re-emitting), and `checkout.service.ts::placeOrder` already gates
+**Trigger point: a new `order.payment_confirmed` event, deliberately
+separate from `order.confirmed`.** The brief's "trigger only after
+payment is verified or COD is accepted" reads differently for Card/COD
+than for Bank Transfer. `checkout.service.ts::placeOrder` already gates
 `createOrder` on a confirmed payment (Card requires `Succeeded`;
-BankTransfer/CashOnDelivery just require not `Failed`). That already
-satisfies "trigger only after payment is verified or COD is accepted,
-never for failed/pending paid methods" and "never double-send on a
-retried callback" with zero changes to checkout or payment code — this
-story only had to hang new behaviour off an event that already had the
-right guarantees. `notification.service.ts`'s existing
-`NotificationLog` unique constraint (`triggeringEventId`, `templateKey`,
-`channel`, `recipient`), checked before a provider is ever called, is
-what makes a duplicate `order.confirmed` emission a no-op for both new
-emails — confirmed by a test that replays the same event id twice and
-asserts the provider was called exactly once per template.
+BankTransfer/CashOnDelivery just require not `Failed`), which is enough
+for Card and COD — both reach `Confirmed` immediately at creation, so
+emitting at the same point `order.confirmed` already fires (creation) is
+correct for them. **Bank Transfer is different on explicit user
+instruction: fund verification is a manual, off-system bank
+reconciliation, and the emails must wait for it** — a BankTransfer order
+is created `PendingConfirmation`, not `Confirmed` (Story 4's
+`requiresManualReview` gate), and reaches `Confirmed` only later, when an
+admin clicks "Mark as Confirmed" after reconciling the deposit
+themselves. Reusing `order.confirmed` as the trigger would have emailed
+the customer "your order is confirmed" — with a payment status label —
+the moment a bank-transfer order was placed, before any deposit had even
+arrived.
+
+Rather than moving `order.confirmed` itself (which `rewards.service.ts`
+and `referral.service.ts` already hang real point/commission crediting
+off, unconditionally, at order placement — intentionally left untouched;
+moving it would change when customers earn points on a bank-transfer
+order, which nobody asked for), a new event type,
+`order.payment_confirmed`, was added
+(`order-integration.service.ts::OrderEventType`) specifically for "the
+order is now Confirmed, payment-or-COD-verified, safe to notify."
+`order.service.ts::createOrder` emits it immediately, alongside
+`order.confirmed`, only when `order.status === "Confirmed"` at creation
+(Card/COD). `order.service.ts::transitionOrderStatus` emits it when
+`to === "Confirmed"` — by the existing `ALLOWED_TRANSITIONS` adjacency
+table, the only way to reach `Confirmed` via a transition (rather than at
+creation) is `PendingConfirmation → Confirmed`, so this fires exactly
+once, exactly when an admin confirms a bank-transfer (or manual-review
+packaging) order. Self-transitions are already illegal
+(`isTransitionAllowed`), so a double "Mark as Confirmed" click can't
+double-emit. `notification.service.ts`'s existing `NotificationLog`
+unique constraint (`triggeringEventId`, `templateKey`, `channel`,
+`recipient`), checked before a provider is ever called, still makes a
+duplicate/replayed `order.payment_confirmed` emission a no-op for both
+new emails — confirmed by a test that replays the same event id twice
+and asserts the provider was called exactly once per template, plus an
+end-to-end test placing a real Bank Transfer order (asserts zero emails
+at creation, `status === "PendingConfirmation"`) and then calling
+`transitionOrderStatus(..., "Confirmed", ...)` (asserts both emails now
+fire, and the payment-status merge field reads "Paid" — confirming
+`applyStatusTransition`'s own side effect of flipping the `Payment` to
+`Succeeded` in the same transaction).
 
 **New pipeline logic, added in `notification.service.ts`:**
 `buildOrderEmailVariables(order)` is a pure, exported function that turns
@@ -10919,10 +10951,13 @@ an `Order` (with its `items`/`payment`/`user` relations — a new
 discount/tax rows — omitted entirely, not rendered as "LKR 0.00", when
 the order has none — payment status label, and a tracking link that
 branches on `order.userId`: `/account/orders/...` for a registered
-customer, `/checkout/confirmation/...` for a guest). The `order.confirmed`
-branch of `notificationsConsumer.onOrderEvent` calls it once, then fires
-the customer send (via the existing `sendNotification`, so consent/opt-in
-resolution is unchanged) and the internal alert (via the newly-exported
+customer, `/checkout/confirmation/...` for a guest). The
+`order.payment_confirmed` branch of `notificationsConsumer.onOrderEvent`
+calls it once, then fires the customer send (via the existing
+`sendNotification`, so consent/opt-in resolution is unchanged — both
+templates still use the `"order.confirmed"` `NotificationTemplate` key,
+which identifies template *content*, independent of which event type
+triggers it) and the internal alert (via the newly-exported
 `sendToChannel`, bypassing consent resolution since it's not a customer
 notification) in two independent `try`/`catch` blocks — one failing never
 blocks or throws past the other, satisfying "email failure must not fail
@@ -10993,9 +11028,13 @@ fail the other); and full end-to-end tests through the real
 Card payment confirmed successful, a declined Card payment (rejects
 before any order or email exists — zero `NotificationLog` rows), and a
 retried `placeOrder` call reusing the same `idempotencyKey` (no
-double-send). Reuses `checkout-service.test.ts`'s own fixture
-conventions (`makeProduct`, `makeZone`, `guestCartWith`,
-`seedPaymentMethods`) rather than building new ones.
+double-send), and a Bank Transfer order (zero emails at creation while
+`PendingConfirmation`, both sent only after `transitionOrderStatus(...,
+"Confirmed", ...)` — the admin-confirms-after-offline-reconciliation
+path this story's trigger point exists for). Reuses
+`checkout-service.test.ts`'s own fixture conventions (`makeProduct`,
+`makeZone`, `guestCartWith`, `seedPaymentMethods`) rather than building
+new ones.
 
 **Test-infra note (affects any future test touching notifications):**
 `tests/unit/global-setup.ts` truncates every table before the suite runs,
