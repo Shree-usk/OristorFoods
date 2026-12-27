@@ -22,7 +22,21 @@ import * as orderRepository from "@/repositories/order.repository";
 // "order.ready_for_pickup" — emitted by markOrderReadyForPickup
 // (order-admin.service.ts), independent of the OrderStatus state machine,
 // since readyForPickupAt is informational/notification-triggering only.
-export type OrderEventType = "order.confirmed" | "order.cancelled" | "order.dispatched" | "order.delivered" | "order.ready_for_pickup";
+//
+// "order.payment_confirmed" (order confirmation emails story) is
+// deliberately separate from "order.confirmed": the latter fires at
+// order.service.ts::createOrder regardless of the order's initial status
+// (Confirmed or PendingConfirmation) — rewards/referral crediting hang
+// off that unconditional "order was placed" signal, unchanged by this
+// story. "order.payment_confirmed" instead fires only once the order IS
+// Confirmed: immediately at creation for Card/CashOnDelivery (same
+// timing as before), or later, at the PendingConfirmation → Confirmed
+// transition, for BankTransfer orders — i.e. once an admin has finished
+// their own off-system bank reconciliation and clicked "Mark as
+// Confirmed". The order-confirmation/internal-alert emails key off this
+// event specifically so a bank-transfer customer is never told "Paid"
+// before the deposit has actually been verified.
+export type OrderEventType = "order.confirmed" | "order.payment_confirmed" | "order.cancelled" | "order.dispatched" | "order.delivered" | "order.ready_for_pickup";
 
 /** Must stay JSON-serializable — this is written straight to the OrderIntegrationEvent.payload Json column. */
 export interface OrderIntegrationEventPayload {

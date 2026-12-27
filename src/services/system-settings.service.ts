@@ -35,7 +35,11 @@ export interface CompanySettingInput {
   pickupLocationName?: string | null;
   pickupLocationAddress?: string | null;
   pickupLocationMapUrl?: string | null;
+  /** Order confirmation emails. See getOrderNotificationEmail's own doc comment for the default. */
+  orderNotificationEmail?: string | null;
 }
+
+const DEFAULT_ORDER_NOTIFICATION_EMAIL = "order@oristor.com";
 
 export async function getCompanySetting(adminUserId: string) {
   await requirePermission(adminUserId, "SystemSettings", "View");
@@ -100,6 +104,20 @@ export async function getPickupLocation() {
   const setting = await systemSettingsRepository.getCompanySetting();
   if (!setting?.pickupLocationName || !setting?.pickupLocationAddress) return null;
   return { name: setting.pickupLocationName, address: setting.pickupLocationAddress, mapUrl: setting.pickupLocationMapUrl };
+}
+
+/**
+ * Order confirmation emails. The internal "new order" alert's recipient —
+ * unlike pickupLocationName/contactHeroEyebrow above, this has a real,
+ * working default (order@oristor.com, per the brief) rather than "null
+ * until an admin sets it," since the internal alert must go somewhere
+ * from day one. Storefront/notification-pipeline-facing — no admin
+ * session at this call site (notification.service.ts's order-event
+ * consumer).
+ */
+export async function getOrderNotificationEmail(): Promise<string> {
+  const setting = await systemSettingsRepository.getCompanySetting();
+  return setting?.orderNotificationEmail ?? DEFAULT_ORDER_NOTIFICATION_EMAIL;
 }
 
 // --- Announcement bar (Header/Nav redesign) ---

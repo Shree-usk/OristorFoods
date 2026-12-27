@@ -26,6 +26,8 @@ export interface CompanySetting {
   pickupLocationName: string | null;
   pickupLocationAddress: string | null;
   pickupLocationMapUrl: string | null;
+  /** Order confirmation emails. The internal "new order" alert's recipient — defaults to order@oristor.com when unset. */
+  orderNotificationEmail: string | null;
 }
 
 export type CompanySettingInput = Partial<Omit<CompanySetting, "id">>;
@@ -307,6 +309,8 @@ export interface NotificationTemplate {
   channel: NotificationChannelValue;
   subject: string | null;
   body: string;
+  /** Email-only plain-text counterpart to `body` — null for every pre-existing plain-text template. */
+  bodyText: string | null;
   isActive: boolean;
 }
 
@@ -316,7 +320,7 @@ export async function fetchNotificationTemplates(): Promise<NotificationTemplate
   return response.json();
 }
 
-export async function updateNotificationTemplate(id: string, input: { subject?: string | null; body?: string; isActive?: boolean }): Promise<NotificationTemplate> {
+export async function updateNotificationTemplate(id: string, input: { subject?: string | null; body?: string; bodyText?: string | null; isActive?: boolean }): Promise<NotificationTemplate> {
   const response = await fetch(`/api/admin/settings/notification-templates/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   await assertOkWithServerMessage(response, "Failed to save the notification template");
   return response.json();

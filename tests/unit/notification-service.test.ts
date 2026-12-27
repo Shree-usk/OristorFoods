@@ -57,7 +57,7 @@ describe("sendNotification — template rendering", () => {
 
     await sendNotification({ userId: user.id, templateKey: "test.render", variables: { name: "Kamal", points: 50 }, triggeringEventId: "evt-1" });
 
-    expect(mockEmailSend).toHaveBeenCalledWith(user.email, "Hi Kamal", "You have 50 points");
+    expect(mockEmailSend).toHaveBeenCalledWith(user.email, "Hi Kamal", "You have 50 points", undefined);
     const log = await prisma.notificationLog.findFirstOrThrow({ where: { userId: user.id, templateKey: "test.render" } });
     expect(log).toMatchObject({ status: "Sent", channel: "Email", recipient: user.email, providerReference: "mock-email-ref" });
   });
@@ -73,7 +73,7 @@ describe("sendNotification — template rendering", () => {
       triggeringEventId: "evt-guest-1",
     });
 
-    expect(mockEmailSend).toHaveBeenCalledWith("guest@test.com", expect.any(String), expect.any(String));
+    expect(mockEmailSend).toHaveBeenCalledWith("guest@test.com", expect.any(String), expect.any(String), undefined);
     const log = await prisma.notificationLog.findFirstOrThrow({ where: { recipient: "guest@test.com", templateKey: "test.guest" } });
     expect(log).toMatchObject({ status: "Sent", userId: null });
   });

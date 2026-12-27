@@ -142,7 +142,7 @@ describe("creditPointsForConfirmedOrder", () => {
     await creditPointsForConfirmedOrder(order.id, user.id, 50); // replay
 
     expect(mockEmailSend).toHaveBeenCalledTimes(1);
-    expect(mockEmailSend).toHaveBeenCalledWith(user.email, "s", "You earned 50");
+    expect(mockEmailSend).toHaveBeenCalledWith(user.email, "s", "You earned 50", undefined);
     const logs = await prisma.notificationLog.findMany({ where: { userId: user.id, templateKey: "rewards.points_earned", channel: "Email" } });
     expect(logs).toHaveLength(1);
     expect(logs[0].status).toBe("Sent");

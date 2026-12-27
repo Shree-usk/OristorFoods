@@ -44,14 +44,22 @@ export class EmailProvider implements NotificationProvider {
     });
   }
 
-  async send(recipient: string, subject: string | null, body: string): Promise<NotificationSendResult> {
+  /**
+   * `body` is sent as the `html` part and `textBody` (falling back to
+   * `body` itself when omitted) as the `text` part — always both, so a
+   * pre-existing plain-text-only template (no markup) renders identically
+   * either way, and a new branded HTML template still reaches a
+   * text-only mail client via its real plain-text counterpart.
+   */
+  async send(recipient: string, subject: string | null, body: string, textBody?: string): Promise<NotificationSendResult> {
     try {
       const transporter = await this.getTransporter();
       const info = await transporter.sendMail({
         from: process.env.SMTP_FROM ?? "Oristor <no-reply@oristor.test>",
         to: recipient,
         subject: subject ?? "Notification from Oristor",
-        text: body,
+        html: body,
+        text: textBody ?? body,
       });
 
       const previewUrl = nodemailer.getTestMessageUrl(info);

@@ -93,6 +93,19 @@ export async function createOrder(input: Omit<CreateOrderInput, "orderNumber">):
       } catch (emitError) {
         console.error(`[order-integration] failed to record order.confirmed for order ${order.orderNumber}`, emitError);
       }
+      // order.payment_confirmed only fires here when the order is ALREADY
+      // Confirmed (Card succeeded, or Cash on Delivery) — same timing as
+      // order.confirmed above. A BankTransfer order is created
+      // PendingConfirmation instead; its order.payment_confirmed fires
+      // later, from transitionOrderStatus below, once an admin confirms
+      // the bank deposit off-system.
+      if (order.status === "Confirmed") {
+        try {
+          await emitOrderEvent("order.payment_confirmed", order.id, { orderNumber: order.orderNumber, userId: order.userId });
+        } catch (emitError) {
+          console.error(`[order-integration] failed to record order.payment_confirmed for order ${order.orderNumber}`, emitError);
+        }
+      }
       return { order, replayed: false };
     } catch (error) {
       if (isUniqueViolationOn(error, "idempotencyKey")) {
@@ -202,6 +215,21 @@ export async function transitionOrderStatus(orderId: string, to: OrderStatus, ac
       await emitOrderEvent(type, updated.id, { orderNumber: updated.orderNumber, userId: updated.userId });
     } catch (emitError) {
       console.error(`[order-integration] failed to record ${type} for order ${updated.orderNumber}`, emitError);
+    }
+  }
+
+  // The only way to reach "Confirmed" via a transition (rather than at
+  // creation) is PendingConfirmation → Confirmed (see ALLOWED_TRANSITIONS
+  // above) — a bank-transfer order an admin has just finished reconciling
+  // off-system, or a manual-review-packaging order being released. This
+  // is the order-confirmation-email trigger point for exactly those
+  // orders; createOrder emits the same event immediately instead when the
+  // order was already Confirmed at creation (Card/CashOnDelivery).
+  if (to === "Confirmed") {
+    try {
+      await emitOrderEvent("order.payment_confirmed", updated.id, { orderNumber: updated.orderNumber, userId: updated.userId });
+    } catch (emitError) {
+      console.error(`[order-integration] failed to record order.payment_confirmed for order ${updated.orderNumber}`, emitError);
     }
   }
 

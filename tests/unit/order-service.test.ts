@@ -373,7 +373,7 @@ describe("transitionOrderStatus", () => {
     await transitionOrderStatus(order.id, "Delivered", "system:test");
 
     const events = await prisma.orderIntegrationEvent.findMany({ where: { orderId: order.id }, orderBy: { createdAt: "asc" } });
-    expect(events.map((e) => e.eventType)).toEqual(["order.confirmed", "order.dispatched", "order.delivered"]);
+    expect(events.map((e) => e.eventType)).toEqual(["order.confirmed", "order.payment_confirmed", "order.dispatched", "order.delivered"]);
   });
 
   describe("Story 4 (Payment Restriction) — confirming a bank-transfer order", () => {
@@ -500,11 +500,12 @@ describe("cancelOrder", () => {
 });
 
 describe("order-integration events", () => {
-  it("emits one order.confirmed event on creation, processed by the default logging consumer", async () => {
+  it("emits order.confirmed and order.payment_confirmed on creation, processed by the default logging consumer", async () => {
     const { order } = await placeTestOrder();
-    const events = await prisma.orderIntegrationEvent.findMany({ where: { orderId: order.id } });
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ eventType: "order.confirmed", status: "Processed" });
+    const events = await prisma.orderIntegrationEvent.findMany({ where: { orderId: order.id }, orderBy: { createdAt: "asc" } });
+    expect(events.map((e) => e.eventType)).toEqual(["order.confirmed", "order.payment_confirmed"]);
+    expect(events[0].status).toBe("Processed");
+    expect(events[1].status).toBe("Processed");
   });
 
   it("emits one order.cancelled event on cancellation", async () => {
@@ -512,10 +513,10 @@ describe("order-integration events", () => {
     await cancelOrder(order.orderNumber, null, "ord-svc-guest", undefined);
 
     const events = await prisma.orderIntegrationEvent.findMany({ where: { orderId: order.id }, orderBy: { createdAt: "asc" } });
-    expect(events.map((e) => e.eventType)).toEqual(["order.confirmed", "order.cancelled"]);
+    expect(events.map((e) => e.eventType)).toEqual(["order.confirmed", "order.payment_confirmed", "order.cancelled"]);
   });
 
-  it("includes the order's userId in both events' payloads — STORY-030's rewards consumer keys off this", async () => {
+  it("includes the order's userId in every event's payload — STORY-030's rewards consumer keys off this", async () => {
     const user = await prisma.user.create({ data: { email: `ord-svc-user-${sequence + 1}@test.com` } });
     const payloads: OrderIntegrationEventPayload[] = [];
     registerOrderEventConsumer({
@@ -532,9 +533,10 @@ describe("order-integration events", () => {
     );
     await cancelOrder(order.orderNumber, user.id, null, undefined);
 
-    expect(payloads).toHaveLength(2);
+    expect(payloads).toHaveLength(3);
     expect(payloads[0].userId).toBe(user.id);
     expect(payloads[1].userId).toBe(user.id);
+    expect(payloads[2].userId).toBe(user.id);
   });
 
   it("proves the mock ERP-sync consumer flips erpSyncStatus end to end", async () => {
