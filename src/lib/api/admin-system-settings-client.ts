@@ -28,6 +28,8 @@ export interface CompanySetting {
   pickupLocationMapUrl: string | null;
   /** Order confirmation emails. The internal "new order" alert's recipient — defaults to order@oristor.com when unset. */
   orderNotificationEmail: string | null;
+  /** Story 4 (Payment Restriction). Shown in the checkout restricted-payment banner — defaults to a fixed number when unset. */
+  paymentSupportPhone: string | null;
 }
 
 export type CompanySettingInput = Partial<Omit<CompanySetting, "id">>;

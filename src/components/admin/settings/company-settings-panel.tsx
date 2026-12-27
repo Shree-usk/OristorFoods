@@ -25,6 +25,7 @@ const EMPTY_VALUES: CompanySettingInput = {
   pickupLocationAddress: "",
   pickupLocationMapUrl: "",
   orderNotificationEmail: "",
+  paymentSupportPhone: "",
 };
 
 /**
@@ -60,6 +61,7 @@ export function CompanySettingsPanel() {
       pickupLocationAddress: data.pickupLocationAddress ?? "",
       pickupLocationMapUrl: data.pickupLocationMapUrl ?? "",
       orderNotificationEmail: data.orderNotificationEmail ?? "",
+      paymentSupportPhone: data.paymentSupportPhone ?? "",
     });
   }
 
@@ -190,6 +192,20 @@ export function CompanySettingsPanel() {
           placeholder="order@oristor.com"
           value={values.orderNotificationEmail ?? ""}
           onChange={(event) => setField("orderNotificationEmail", event.target.value)}
+        />
+      </div>
+
+      <div>
+        <Label htmlFor="company-payment-support-phone">Payment support hotline</Label>
+        <p className="mb-2 text-small text-charcoal/60">
+          Shown at checkout when a packaged order&apos;s payment choice is limited to Card/Bank Transfer, so a customer can
+          call for clarification. Defaults to a fixed Oristor number when left blank.
+        </p>
+        <Input
+          id="company-payment-support-phone"
+          placeholder="+94 76 435 8287"
+          value={values.paymentSupportPhone ?? ""}
+          onChange={(event) => setField("paymentSupportPhone", event.target.value)}
         />
       </div>
 

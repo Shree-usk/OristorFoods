@@ -1,6 +1,9 @@
 "use client";
 
-import { CheckboxOption } from "@/components/storefront/listing/checkbox-option";
+import { useId } from "react";
+import { ShieldCheck } from "lucide-react";
+
+import { Checkbox } from "@/components/ui/checkbox";
 import { PackagingInstructionsList } from "@/components/storefront/product/packaging-instructions-list";
 import { cn } from "@/lib/utils";
 import type { ProductDetailPackagingOption } from "@/services/product.service";
@@ -66,6 +69,7 @@ export function PackagingSelector({
   acknowledged,
   onAcknowledgedChange,
 }: PackagingSelectorProps) {
+  const acknowledgementLabelId = useId();
   const eligible = options.filter((option) => option.variantId === null || option.variantId === selectedVariantId);
   if (eligible.length === 0) return null;
 
@@ -199,12 +203,24 @@ export function PackagingSelector({
             selectedOption.shelfLifeDays !== null && <p>Shelf life: {selectedOption.shelfLifeDays} day(s)</p>
           )}
           {selectedOption.customerInstructions && <PackagingInstructionsList text={selectedOption.customerInstructions} />}
-          <div className="pt-1">
-            <CheckboxOption
-              label={selectedOption.acknowledgementText || DEFAULT_ACKNOWLEDGEMENT_TEXT}
-              checked={acknowledged}
-              onCheckedChange={onAcknowledgedChange}
-            />
+          <div
+            className={cn(
+              "mt-2 flex gap-2.5 rounded-lg border-2 p-3 transition-colors",
+              acknowledged ? "border-chilli/30 bg-chilli/5" : "border-chilli bg-chilli/10",
+            )}
+          >
+            <ShieldCheck className="mt-0.5 size-5 shrink-0 text-chilli" aria-hidden="true" />
+            <label className="flex flex-1 cursor-pointer items-start gap-2.5">
+              <Checkbox
+                checked={acknowledged}
+                onCheckedChange={onAcknowledgedChange}
+                aria-labelledby={acknowledgementLabelId}
+                className="mt-0.5 size-5"
+              />
+              <span id={acknowledgementLabelId} className="text-small font-semibold text-charcoal">
+                {selectedOption.acknowledgementText || DEFAULT_ACKNOWLEDGEMENT_TEXT}
+              </span>
+            </label>
           </div>
         </div>
       )}

@@ -25,6 +25,7 @@ export const companySettingSchema = z.object({
   pickupLocationAddress: z.preprocess(emptyToNull, z.string().trim().min(1).nullable().optional()),
   pickupLocationMapUrl: z.preprocess(emptyToNull, z.string().trim().url("Enter a valid URL.").nullable().optional()),
   orderNotificationEmail: z.preprocess(emptyToNull, z.string().trim().email("Enter a valid email.").nullable().optional()),
+  paymentSupportPhone: z.preprocess(emptyToNull, z.string().trim().min(1).nullable().optional()),
 });
 
 export const announcementBarSettingSchema = z.object({

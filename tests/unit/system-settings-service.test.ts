@@ -16,6 +16,7 @@ import {
   getCompanySetting,
   getFreeShippingThreshold,
   getLowStockThreshold,
+  getPaymentSupportPhone,
   getPickupLocation,
   getResolvedAnnouncementBar,
   getResolvedCompanyInfo,
@@ -109,6 +110,15 @@ describe("system-settings.service — Company", () => {
       contactHeroSubcopy: "Custom subcopy",
       contactLocationHeading: "Find us here",
     });
+  });
+
+  it("Story 4 (Payment Restriction): the checkout hotline falls back to a fixed number, then round-trips once an admin sets one", async () => {
+    await expect(getPaymentSupportPhone()).resolves.toBe("+94764358287");
+
+    const admin = await makeFullAccessAdmin();
+    await updateCompanySetting(admin.id, { paymentSupportPhone: "+94 11 234 5678" });
+
+    await expect(getPaymentSupportPhone()).resolves.toBe("+94 11 234 5678");
   });
 });
 

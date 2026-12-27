@@ -37,9 +37,12 @@ export interface CompanySettingInput {
   pickupLocationMapUrl?: string | null;
   /** Order confirmation emails. See getOrderNotificationEmail's own doc comment for the default. */
   orderNotificationEmail?: string | null;
+  /** Story 4 (Payment Restriction). See getPaymentSupportPhone's own doc comment for the default. */
+  paymentSupportPhone?: string | null;
 }
 
 const DEFAULT_ORDER_NOTIFICATION_EMAIL = "order@oristor.com";
+const DEFAULT_PAYMENT_SUPPORT_PHONE = "+94764358287";
 
 export async function getCompanySetting(adminUserId: string) {
   await requirePermission(adminUserId, "SystemSettings", "View");
@@ -118,6 +121,18 @@ export async function getPickupLocation() {
 export async function getOrderNotificationEmail(): Promise<string> {
   const setting = await systemSettingsRepository.getCompanySetting();
   return setting?.orderNotificationEmail ?? DEFAULT_ORDER_NOTIFICATION_EMAIL;
+}
+
+/**
+ * Story 4 (Payment Restriction). The checkout wizard's restricted-payment
+ * banner shows this so a customer confused about why their packaged
+ * order's payment choice is limited can call for clarification. Same
+ * "real default from day one" reasoning as getOrderNotificationEmail
+ * above — storefront-facing, no admin session at checkout.
+ */
+export async function getPaymentSupportPhone(): Promise<string> {
+  const setting = await systemSettingsRepository.getCompanySetting();
+  return setting?.paymentSupportPhone ?? DEFAULT_PAYMENT_SUPPORT_PHONE;
 }
 
 // --- Announcement bar (Header/Nav redesign) ---
