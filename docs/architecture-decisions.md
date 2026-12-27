@@ -11043,3 +11043,70 @@ against the dev DB by hand — this test file calls
 `seedNotificationTemplates()` itself in `beforeEach`, both to get the
 real production template content under test and as an incidental
 regression check on the seed function.
+
+## 2026-12-27 — Packaging acknowledgement UI + checkout payment-support hotline
+
+Two small, related changes found while investigating a client report of no
+payment options appearing at checkout for a packaged (Foil/Vacuum) order.
+
+**Root cause of the reported bug was data, not code.** Story 4 (Payment
+Restriction)'s rule — "packaged cart → Card/Bank Transfer only, never Cash
+on Delivery" — is driven entirely by admin-configured
+`PaymentMethodSetting` rows (`method` tag + `allowedForRestrictedOrders`),
+per this project's Admin Console Principle; nothing is hardcoded. On the
+live server, Bank Transfer had no row at all (only Card and Cash on
+Delivery existed), so it could never appear regardless of cart contents.
+Confirmed read-only via SSH + a direct `pg` query against the live DB — no
+code bug found in `checkout.service.ts::resolveAllowedPaymentMethods` or
+`payment-step.tsx`. Fixed by the business adding the missing Bank Transfer
+`PaymentMethodSetting` row (and `BankAccountSetting` rows) through the
+admin console itself, not by this PR.
+
+**Packaging acknowledgement checkbox redesigned to be visually
+distinct.** `packaging-selector.tsx`'s lead-time/shelf-life acknowledgement
+checkbox previously rendered via the generic, small `CheckboxOption`
+(shared across 38+ admin/storefront call sites, so left untouched rather
+than restyled globally) inside the same muted details box as the rest of
+the packaging info — easy to miss before adding to cart. It's now a
+dedicated inline block (plain `Checkbox` + a `useId`-linked label, same
+accessible-name pattern `CheckboxOption` uses) in its own bordered,
+chilli-tinted card with a `ShieldCheck` icon, visually set apart as a
+required confirmation step. The existing gating behavior
+(`packagingRequiresAcknowledgement` in `product-purchase-panel.tsx`
+blocking Add to Cart until checked) is unchanged.
+
+**New admin-configurable `CompanySetting.paymentSupportPhone`.** The
+checkout wizard's restricted-payment banner ("your order includes custom
+packaging, so it must be paid by card or bank transfer") now also shows a
+phone number to call for clarification — requested directly, with a real
+number to use as the default. Added as a `CompanySetting` field rather
+than hardcoding the string in `checkout-wizard.tsx`, following the same
+"admin-editable, real default from day one" pattern as
+`orderNotificationEmail`/`getOrderNotificationEmail` (not the "null until
+an admin sets it" pattern `pickupLocationName` uses, since this banner
+should never show with no number at all). New
+`getPaymentSupportPhone()` in `system-settings.service.ts` is the
+storefront-facing read (unguarded, no admin session at checkout — same
+reasoning as `getPickupLocation`); `checkout/page.tsx` (Server Component)
+resolves it and passes it as a plain string prop into `CheckoutWizard`
+(Client Component), which renders it as a `tel:` link.
+
+**Migration generated via the project's standard PGlite-bypass recipe**
+(see this doc's STORY-001 entry), not `prisma migrate dev` — a first
+`migrate dev` call against this session's `prisma dev` server reliably
+failed with `P3006` replaying `20261226070609_add_order_notification_fields`
+against the shadow database, even freshly restarted. Used
+`prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma
+--script` instead (the local DB was already in sync with every prior
+migration, so this diffed straight from it — no shadow DB involved),
+hand-wrote the one-line result into
+`prisma/migrations/20261227030736_add_payment_support_phone/`, applied
+locally via `db push` + `migrate resolve --applied`. `migrate deploy` on
+the VPS is unaffected (no shadow DB there).
+
+Test coverage: `tests/unit/system-settings-service.test.ts` gets a new
+case for `getPaymentSupportPhone`'s default-then-round-trip behavior,
+same shape as the existing Contact-page-fields test just above it.
+`tests/unit/packaging-selector.test.tsx`'s existing 6 tests pass
+unmodified — they query by role/label text, not CSS classes, so the
+restyle didn't need test changes.

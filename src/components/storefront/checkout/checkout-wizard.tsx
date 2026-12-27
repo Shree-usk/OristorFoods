@@ -19,7 +19,12 @@ import { CHECKOUT_STEPS, type CheckoutStep, useCheckoutStore } from "@/lib/store
  * to step 1 with their server-side cart intact. Checkout is only
  * reachable with a non-empty, valid cart; an empty one redirects to /cart.
  */
-export function CheckoutWizard() {
+interface CheckoutWizardProps {
+  /** Story 4 (Payment Restriction). Shown in the restricted-payment banner below — resolved server-side in page.tsx so a plain string crosses the Server→Client boundary. */
+  paymentSupportPhone: string;
+}
+
+export function CheckoutWizard({ paymentSupportPhone }: CheckoutWizardProps) {
   const router = useRouter();
   const { status } = useSession();
   const { cart, isPending } = useCart();
@@ -87,7 +92,11 @@ export function CheckoutWizard() {
 
       {!hasBlockedLines && hasRestrictedPayment && (
         <p className="mt-4 rounded-lg border border-input bg-cream p-4 text-small text-charcoal">
-          Your order includes custom packaging, so it must be paid by card or bank transfer.
+          Your order includes custom packaging, so it must be paid by card or bank transfer. Questions? Call us at{" "}
+          <a href={`tel:${paymentSupportPhone.replace(/[^+\d]/g, "")}`} className="font-semibold text-chilli underline-offset-2 hover:underline">
+            {paymentSupportPhone}
+          </a>
+          .
         </p>
       )}
 

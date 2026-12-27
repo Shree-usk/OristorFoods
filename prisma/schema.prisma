@@ -3960,6 +3960,14 @@ model CompanySetting {
   // rather than here, matching pickupLocation*'s own "null until an admin
   // has saved a value" convention.
   orderNotificationEmail String?
+  // Shown in the checkout banner that explains why a packaged order's
+  // payment choice is limited to Card/Bank Transfer (Story 4, Payment
+  // Restriction) — a number a customer can call if that's unclear.
+  // Deliberately separate from `phone` above (the general business line):
+  // an admin may want a dedicated order-support number here. Defaults to
+  // a fixed number in system-settings.service.ts when unset, same
+  // "null until an admin saves a value" convention as pickupLocation*.
+  paymentSupportPhone    String?
   updatedAt              DateTime @updatedAt
 }
 
